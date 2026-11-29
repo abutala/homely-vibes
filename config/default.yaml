@@ -384,6 +384,7 @@ rachio_flume:
   # Ecowitt gateway (host or IP) whose soil probes go into the weekly report.
   # Empty turns soil collection off.
   soil_gateway_host: ""
+  soil_channel_names: {}   # e.g. {1: "Bed 4in", 2: "Bed 12in"}; the app's names never reach the local API
   alerts:
     enabled: true
     # Flow rules wait this long past the first poll that sees irrigation stopped.

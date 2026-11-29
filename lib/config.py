@@ -424,6 +424,9 @@ class RachioFlumeConfig:
     alerts: RachioFlumeAlertsConfig
     # Ecowitt gateway with soil probes, polled with the collector; "" turns soil off.
     soil_gateway_host: str = ""
+    # Report label per soil channel. Names set in the Ecowitt cloud app never reach the
+    # gateway's local API, so a channel left out here shows the gateway's name, else "Soil CH<n>".
+    soil_channel_names: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -712,7 +715,12 @@ def _dict_to_config(cfg_dict: dict) -> Config:  # type: ignore
                         converted[ck] = build_nested(v, value_class)
                     kwargs[field_name] = converted
                 else:
-                    kwargs[field_name] = value
+                    # Dict[K, primitive]: still convert a quoted key ("1" -> 1) to K
+                    key_type = args[0] if args else str
+                    kwargs[field_name] = {
+                        (key_type(k) if key_type is not str and isinstance(k, str) else k): v
+                        for k, v in value.items()
+                    }
             elif is_dataclass(field_type):
                 # Nested dataclass
                 kwargs[field_name] = build_nested(value, field_type)

@@ -19,7 +19,7 @@ logger = get_logger(__name__)
 @dataclass(frozen=True)
 class SoilReading:
     channel: int
-    name: str  # set in the Ecowitt app; "" until someone names the channel
+    name: str  # the gateway's local name; names set in the Ecowitt cloud app never reach it
     moisture_pct: float
     read_at: datetime
 
