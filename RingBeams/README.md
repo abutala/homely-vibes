@@ -87,6 +87,9 @@ calls are all GETs, and the sidecar only asks for the device list. Login and `ri
 write to Ring's record of this client (session, push token), as the daily checks do. The refresh
 token rotates, so the run holds the token flock.
 
+`devices.md` lists each camera's mode rules: motion, siren warning and live view in Disarmed, Home
+and Away. The per-device motion flags in `ring_dump.json` show only the mode at the time of the dump.
+
 It writes nothing if the account device list, the sidecar, the secret check or the index render fails. An
 optional endpoint that fails is recorded in `_fetch_log`.
 
