@@ -424,6 +424,9 @@ class RachioFlumeConfig:
     alerts: RachioFlumeAlertsConfig
     # Ecowitt gateway with soil probes, polled with the collector; "" turns soil off.
     soil_gateway_host: str = ""
+    # Report label per soil channel. Names set in the Ecowitt cloud app never reach the
+    # gateway's local API, so a channel left out here shows the gateway's name, else "Soil CH<n>".
+    soil_channel_names: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass

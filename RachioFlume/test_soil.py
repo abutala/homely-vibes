@@ -97,19 +97,24 @@ class TestStats:
             _reading(2, 60, 2),
         ]
         last = [_reading(2, 60, 2), _reading(1, 80, 1, name="Bed 4in")]
-        assert soil_stats(period, last) == [
+        assert soil_stats(period, last, {}) == [
             SoilStats(1, "Bed 4in", 80.0, 70.0, 85.0, NOW - timedelta(hours=1)),
             SoilStats(2, "Soil CH2", 60.0, 60.0, 60.0, NOW - timedelta(hours=2)),
         ]
 
     def test_channel_silent_all_period_keeps_its_row(self) -> None:
         last = [_reading(1, 75, 24 * 10)]
-        assert soil_stats([], last) == [
+        assert soil_stats([], last, {}) == [
             SoilStats(1, "Soil CH1", 75.0, None, None, NOW - timedelta(days=10))
         ]
 
     def test_none_is_empty(self) -> None:
-        assert soil_stats([], []) == []
+        assert soil_stats([], [], {}) == []
+
+    def test_configured_name_beats_gateway_name_and_default(self) -> None:
+        last = [_reading(1, 80, 1, name="from app"), _reading(2, 60, 1), _reading(3, 50, 1)]
+        names = {1: "Fig 4in", 2: "Fig 12in"}
+        assert [s.label for s in soil_stats([], last, names)] == ["Fig 4in", "Fig 12in", "Soil CH3"]
 
 
 @pytest.fixture
@@ -143,6 +148,7 @@ class TestStorage:
             zone_thresholds={},
             schedule_zones={},
             soil_gateway_host=host,
+            soil_channel_names={2: "Fig 12in"},
         )
 
     def test_weekly_report_carries_soil(self, db: WaterTrackingDB) -> None:
@@ -150,6 +156,10 @@ class TestStorage:
         report = self._report(db)
         assert [(s.channel, s.latest_pct, s.min_pct) for s in report.soil] == [(1, 80.0, 70.0)]
         assert report.soil_expected
+
+    def test_weekly_report_uses_configured_names(self, db: WaterTrackingDB) -> None:
+        db.save_soil_readings([_reading(1, 70, 1), _reading(2, 40, 1)])
+        assert [s.label for s in self._report(db).soil] == ["Soil CH1", "Fig 12in"]
 
     def test_probe_silent_all_week_is_a_problem(self, db: WaterTrackingDB) -> None:
         db.save_soil_readings([_reading(1, 70, 24 * 10), _reading(2, 60, 1)])

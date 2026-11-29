@@ -116,17 +116,20 @@ class SoilStats:
     """One soil probe over the report period."""
 
     channel: int
-    label: str  # the channel's name in the Ecowitt app, else "Soil CH<n>"
+    label: str  # the configured name, else the gateway's, else "Soil CH<n>"
     latest_pct: float
     min_pct: Optional[float]  # None when the probe sent nothing in the period
     max_pct: Optional[float]
     last_read: datetime
 
 
-def soil_stats(period: List[SoilReading], last: List[SoilReading]) -> List[SoilStats]:
-    """One row per channel ever seen: latest reading and its label from `last` (the
-    newest per channel, however old), low and high from `period` (oldest first).
-    A channel silent for the whole period keeps its row, with no low or high."""
+def soil_stats(
+    period: List[SoilReading], last: List[SoilReading], names: Dict[int, str]
+) -> List[SoilStats]:
+    """One row per channel ever seen: latest reading from `last` (the newest per
+    channel, however old), low and high from `period` (oldest first). The label is
+    `names[channel]`, else the gateway's name, else "Soil CH<n>". A channel silent
+    for the whole period keeps its row, with no low or high."""
     by_channel: Dict[int, List[float]] = {}
     for r in period:
         by_channel.setdefault(r.channel, []).append(r.moisture_pct)
@@ -136,7 +139,7 @@ def soil_stats(period: List[SoilReading], last: List[SoilReading]) -> List[SoilS
         stats.append(
             SoilStats(
                 channel=newest.channel,
-                label=newest.name or f"Soil CH{newest.channel}",
+                label=names.get(newest.channel) or newest.name or f"Soil CH{newest.channel}",
                 latest_pct=newest.moisture_pct,
                 min_pct=min(pcts) if pcts else None,
                 max_pct=max(pcts) if pcts else None,
@@ -191,6 +194,7 @@ class WeeklyReporter:
         min_runtime_minutes: Optional[int] = None,
         schedule_zones: Optional[Dict[str, List[int]]] = None,
         soil_gateway_host: Optional[str] = None,
+        soil_channel_names: Optional[Dict[int, str]] = None,
     ) -> WaterUsageReport:
         """Generate a comprehensive period report.
 
@@ -204,6 +208,7 @@ class WeeklyReporter:
                 why a zone did not run; None when unknown (reasons fall back)
             soil_gateway_host: Ecowitt gateway; read from config when omitted.
                 Set means soil readings are expected, so their absence is a problem
+            soil_channel_names: Report label per soil channel; read from config when omitted
 
         Returns:
             WaterUsageReport containing period statistics
@@ -217,6 +222,7 @@ class WeeklyReporter:
         rf_cfg = get_config().rachio_flume
         za_cfg = rf_cfg.alerts.zone_anomaly
         soil_host = rf_cfg.soil_gateway_host if soil_gateway_host is None else soil_gateway_host
+        soil_names = rf_cfg.soil_channel_names if soil_channel_names is None else soil_channel_names
         abs_gpm = za_cfg.absolute_gpm if absolute_gpm is None else absolute_gpm
         pct_above = za_cfg.percent_above if percent_above is None else percent_above
         # Same floor the alert engine applies: a seconds-long run divides a whole Flume
@@ -370,6 +376,7 @@ class WeeklyReporter:
                 soil_stats(
                     self.db.get_soil_readings(period_start, period_end),
                     self.db.get_last_soil_readings(period_end),
+                    soil_names,
                 )
                 if soil_host
                 else []
