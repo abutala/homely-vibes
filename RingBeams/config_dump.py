@@ -175,6 +175,41 @@ def _comm_date(last_comm_ms: Any) -> str:
     return datetime.fromtimestamp(last_comm_ms / 1000, UTC).date().isoformat()
 
 
+MODES = ("disarmed", "home", "away")
+
+
+def _mode_cell(actions: list[str]) -> str:
+    parts = ["motion" if "enableMotionDetection" in actions else "no motion"]
+    if "enableMotionWarning" in actions:
+        parts.append("motion warning")
+    if "blockLiveViewLocally" in actions:
+        parts.append("live view blocked")
+    return ", ".join(parts)
+
+
+def _mode_rule_lines(dump: dict[str, Any]) -> list[str]:
+    """One table per location: what each camera does in each mode, whatever the current mode."""
+    names = {key: d.get("name") for key, d in dump["per_device"].items()}
+    lines: list[str] = []
+    for location, data in sorted(dump["per_location"].items()):
+        lines += [f"### Location {location}", ""]
+        settings = data.get("mode_settings")
+        if not settings:
+            lines += ["Mode rules not fetched.", ""]
+            continue
+        cells: dict[str, dict[str, str]] = {}
+        for mode in MODES:
+            for rule in settings.get(mode) or []:
+                device = str(rule.get("deviceId"))
+                cells.setdefault(device, {})[mode] = _mode_cell(rule.get("actions") or [])
+        rows = sorted(
+            _row(names.get(device) or device, *(by_mode.get(m) for m in MODES))
+            for device, by_mode in cells.items()
+        )
+        lines += ["| Camera | Disarmed | Home | Away |", "|---|---|---|---|", *rows, ""]
+    return lines
+
+
 def render_devices_md(dump: dict[str, Any]) -> str:
     """The readable index beside ring_dump.json."""
     account_rows = sorted(
@@ -208,9 +243,13 @@ def render_devices_md(dump: dict[str, Any]) -> str:
             "check finds one.",
             "",
             "Not included: alarm access codes, rooms and recordings. Nothing here restores by "
-            "itself: use it as a reference to set a device up again. Motion flags show the mode "
-            "at the time of the dump, so use the mode rules as the baseline.",
+            "itself: use it as a reference to set a device up again. Motion flags in "
+            "`ring_dump.json` show the mode at the time of the dump, so use the mode rules below "
+            "as the baseline.",
             "",
+            "## Mode rules",
+            "",
+            *_mode_rule_lines(dump),
             "## Account devices",
             "",
             "Firmware is Ring's status text. Ring does not return a version here.",

@@ -206,6 +206,36 @@ class TestRenderDevicesMd:
 
         assert "| Door / Back |" in render_devices_md(_valid_dump([odd]))
 
+    def test_lists_mode_rules_per_camera_in_every_mode(self) -> None:
+        dump = _valid_dump()
+        rule = {"deviceId": "1", "actions": ["allowLiveViewLocally", "disableMotionWarning"]}
+        dump["per_location"][LOCATION]["mode_settings"] = {
+            "disarmed": [{**rule, "actions": [*rule["actions"], "disableMotionDetection"]}],
+            "home": [{**rule, "actions": ["enableMotionDetection", "enableMotionWarning"]}],
+            "away": [{**rule, "actions": ["enableMotionDetection", "blockLiveViewLocally"]}],
+        }
+
+        assert (
+            "| Cam A | no motion | motion, motion warning | motion, live view blocked |"
+            in render_devices_md(dump)
+        )
+
+    def test_odd_mode_rules_do_not_break_the_render(self) -> None:
+        dump = _valid_dump()
+        dump["per_device"]["9"] = {"family": "stickup_cams", "name": None}
+        dump["per_location"][LOCATION]["mode_settings"] = {
+            "disarmed": None,
+            "home": [{"deviceId": "9"}],
+        }
+
+        assert "| 9 |  | no motion |  |" in render_devices_md(dump)
+
+    def test_a_location_with_no_mode_settings_says_so(self) -> None:
+        dump = _valid_dump()
+        dump["per_location"][LOCATION]["mode_settings"] = None
+
+        assert "Mode rules not fetched." in render_devices_md(dump)
+
 
 class TestWriteDump:
     def test_writes_both_files_owner_only(self, tmp_path: Path) -> None:
