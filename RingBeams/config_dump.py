@@ -181,7 +181,7 @@ MODES = ("disarmed", "home", "away")
 def _mode_cell(actions: list[str]) -> str:
     parts = ["motion" if "enableMotionDetection" in actions else "no motion"]
     if "enableMotionWarning" in actions:
-        parts.append("siren warning")
+        parts.append("motion warning")
     if "blockLiveViewLocally" in actions:
         parts.append("live view blocked")
     return ", ".join(parts)

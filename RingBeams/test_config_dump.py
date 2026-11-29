@@ -216,7 +216,7 @@ class TestRenderDevicesMd:
         }
 
         assert (
-            "| Cam A | no motion | motion, siren warning | motion, live view blocked |"
+            "| Cam A | no motion | motion, motion warning | motion, live view blocked |"
             in render_devices_md(dump)
         )
 
