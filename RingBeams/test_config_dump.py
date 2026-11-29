@@ -220,6 +220,16 @@ class TestRenderDevicesMd:
             in render_devices_md(dump)
         )
 
+    def test_odd_mode_rules_do_not_break_the_render(self) -> None:
+        dump = _valid_dump()
+        dump["per_device"]["9"] = {"family": "stickup_cams", "name": None}
+        dump["per_location"][LOCATION]["mode_settings"] = {
+            "disarmed": None,
+            "home": [{"deviceId": "9"}],
+        }
+
+        assert "| 9 |  | no motion |  |" in render_devices_md(dump)
+
     def test_a_location_with_no_mode_settings_says_so(self) -> None:
         dump = _valid_dump()
         dump["per_location"][LOCATION]["mode_settings"] = None

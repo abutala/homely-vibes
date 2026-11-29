@@ -199,10 +199,11 @@ def _mode_rule_lines(dump: dict[str, Any]) -> list[str]:
             continue
         cells: dict[str, dict[str, str]] = {}
         for mode in MODES:
-            for rule in settings.get(mode, []):
-                cells.setdefault(rule["deviceId"], {})[mode] = _mode_cell(rule["actions"])
+            for rule in settings.get(mode) or []:
+                device = str(rule.get("deviceId"))
+                cells.setdefault(device, {})[mode] = _mode_cell(rule.get("actions") or [])
         rows = sorted(
-            _row(names.get(device, device), *(by_mode.get(m) for m in MODES))
+            _row(names.get(device) or device, *(by_mode.get(m) for m in MODES))
             for device, by_mode in cells.items()
         )
         lines += ["| Camera | Disarmed | Home | Away |", "|---|---|---|---|", *rows, ""]
