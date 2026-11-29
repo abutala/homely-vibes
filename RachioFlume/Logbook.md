@@ -253,6 +253,7 @@ Pushover header. No separate `name:` field in config.
 
 A GW1100 serves `GET /get_livedata_info` on the LAN with no auth. Soil probes come back
 under `ch_soil` as strings: `{"channel": "1", "name": "", "battery": "2", "humidity": "80%"}`.
-`name` stays empty until the channel is named in the Ecowitt app, so the report falls back to
-`Soil CH<n>`. The report ignores `battery`: its scale is not confirmed. A probe with a dead
+`name` is the gateway's local name. Names set in the Ecowitt cloud app never reach it: on
+2026-11-29 both channels were named in the app and `get_livedata_info` still returned `""`. So
+the report labels channels from `rachio_flume.soil_channel_names`, then `name`, then `Soil CH<n>`. The report ignores `battery`: its scale is not confirmed. A probe with a dead
 battery shows as silence instead, flagged after a day.

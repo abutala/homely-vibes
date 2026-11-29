@@ -715,7 +715,12 @@ def _dict_to_config(cfg_dict: dict) -> Config:  # type: ignore
                         converted[ck] = build_nested(v, value_class)
                     kwargs[field_name] = converted
                 else:
-                    kwargs[field_name] = value
+                    # Dict[K, primitive]: still convert a quoted key ("1" -> 1) to K
+                    key_type = args[0] if args else str
+                    kwargs[field_name] = {
+                        (key_type(k) if key_type is not str and isinstance(k, str) else k): v
+                        for k, v in value.items()
+                    }
             elif is_dataclass(field_type):
                 # Nested dataclass
                 kwargs[field_name] = build_nested(value, field_type)
