@@ -376,6 +376,12 @@ cannot stop the Deco phone app from evicting us; the read retry covers that.
 - The block takes the client off the Wi-Fi, not only off the internet.
   Measured 2026-11-05 with the first live block: 37 s later the phone was gone
   from `client_list` and on the blocklist.
+- The blocklist keeps its own copy of the name, set at block time. A
+  `client_list` rename does not reach it, and `deco_names sync` skips blocked
+  clients, since they are not in `client_list`. To rename a blocked client,
+  `unblock` then `block` again with the new base64 name and the entry's own
+  `client_type`. Done 2026-12-02 on the XE75 Pro: the device was unblocked for
+  about one second.
 
 **Fail toward blocking nothing.** A wrong block takes an IoT device offline
 until a human notices, so the gatekeeper is the opposite of the watchdog's
