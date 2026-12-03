@@ -392,6 +392,46 @@ The host forwards the device's traffic, so the device stays connected, but that 
 through the host for that time. The capture holds only that device's packets. On Debian,
 tcpdump writes it as the `tcpdump` user, so delete it with `sudo rm` when done.
 
+### New-device ledger (`new_devices.py`)
+
+Records every device that first joins main, guest or IoT, from the gatekeeper's own client
+read: no second login. Each first join appends one JSON line to `new_devices.jsonl` in the
+logging dir: the SSID, band, IP, the device's self-reported name, the Deco's type guess and the
+Deco unit. The rules are in `new_device_policy.py`.
+
+| Device | Ledger | Vendor | Probes | Push |
+|---|---|---|---|
+| New fixed vendor MAC, no label | yes | yes | yes, except on guest | P0, once |
+| New random (private) MAC | yes | no | no | none |
+| New MAC that has a `deco_names` label | yes | no | no | none |
+| MAC in `watch_macs`, on each join | yes, every join | yes | yes, except on guest | P0 at most once per 6 h, with the capture command |
+
+The vendor comes from maclookup.app; only the first three octets leave the house. The probes
+run as the normal user and take a few seconds: reverse DNS, the mDNS name (when
+`avahi-resolve-address` is installed), a sweep of common IoT TCP ports, and the HTTP page
+title. Guest is isolated from the LAN, and isolated IoT devices do not answer it, so those get
+the Deco row and the vendor, with no probes. The first run has no history: it records every online client as
+`baseline` and pushes nothing.
+
+It runs after the Deco admin lock is released, so the probes never hold up the watchdog.
+At most 3 devices a tick get the vendor and probes, within 20 s; the rest still get the
+row and the push. State is saved before any push, so a failure part-way can drop a push but
+never repeat one each tick.
+
+It needs `iot_gatekeeper.enabled`, and runs only after a clean read and never in a dry run.
+It changes no access. A malformed MAC in `watch_macs` or `deco_names` pushes a P1 once a
+day; any other failure is logged, never alerted. Enable it in `local.yaml`:
+
+```yaml
+network_check:
+  new_devices:
+    enabled: true
+    watch_macs:
+      - "AA-BB-CC-DD-EE-01"  # an unidentified device: push on every join
+```
+
+The ledger and the push carry device names; the cron log carries MACs only.
+
 ### Alert priorities
 
 - **P1** — blocked nothing because of a refusal (cap, empty IoT network, a

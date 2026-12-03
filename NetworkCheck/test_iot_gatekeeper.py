@@ -280,3 +280,25 @@ def test_unblock_canonicalizes_the_mac(tmp_path: Path) -> None:
 
 def test_decode_name_falls_back_to_the_raw_value() -> None:
     assert decode_name("not base64!") == "not base64!"
+
+
+def test_clients_are_kept_only_after_a_clean_read(tmp_path: Path) -> None:
+    rows = [iot(KNOWN), {**iot(STRANGER), "interface": "guest"}]
+    gk, _ = make(tmp_path, FakeDeco(rows))
+    gk.check_once(NOW)
+    assert gk.clients == rows
+
+    broken, _ = make(tmp_path, FakeDeco(rows, read_error=DecoAPIError("timeout")))
+    broken.check_once(NOW)
+    assert broken.clients == []
+
+
+def test_a_config_notice_pushes_once_a_day_and_persists(tmp_path: Path) -> None:
+    gk, notifier = make(tmp_path, FakeDeco([iot(KNOWN)]))
+    gk.config_notice("new_devices", "bad MAC", NOW)
+    gk.config_notice("new_devices", "bad MAC", NOW + 60)
+    assert [(m, p) for m, _, p in notifier.sent] == [("bad MAC", 1)]
+
+    again, notifier2 = make(tmp_path, FakeDeco([iot(KNOWN)]))
+    again.config_notice("new_devices", "bad MAC", NOW + 120)
+    assert notifier2.sent == []

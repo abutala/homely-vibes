@@ -14,6 +14,7 @@ and devices on the main network must be free to change their MAC.
 Layout:
     gatekeeper_policy.py -- who to block; pure and testable
     deco_names.py        -- client labels from config, re-applied each tick
+    new_devices.py       -- ledger of first joins on every SSID, from the same read
     deco_client.py       -- the Deco local admin API (blocklist verbs)
     common.py            -- notifier, invocation banner, shared Deco admin lock
 
@@ -35,6 +36,7 @@ from lib.notifications import Notifier
 from NetworkCheck.common import deco_admin_lock, log_invocation, network_notifier
 from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient
 from NetworkCheck.deco_names import NameControl, canonical_names, sync_names
+from NetworkCheck.new_devices import NewDeviceTracker
 from NetworkCheck.gatekeeper_policy import (
     IOT_INTERFACE,
     Plan,
@@ -135,6 +137,9 @@ class IotGatekeeper:
         self.logger = logger
         self.state_file = state_file
         self.state = load_state(state_file)
+        # Every client from this tick's clean read, on every SSID; empty until
+        # one. The new-device ledger reads it, so it costs no second Deco read.
+        self.clients: list[dict[str, Any]] = []
 
     def check_once(self, now: Optional[float] = None, dry_run: bool = False) -> list[str]:
         """One cron tick. Returns the MACs blocked (or, in a dry run, that would be)."""
@@ -186,6 +191,7 @@ class IotGatekeeper:
 
         self.state.read_failures = 0
         self.state.auth_paused_until = None
+        self.clients = clients
         return plan
 
     def _apply(self, plan: Plan, now: float, dry_run: bool) -> list[str]:
@@ -262,6 +268,12 @@ class IotGatekeeper:
         if self._send(message if push is None else push, priority):
             self.state.notices[key] = now
 
+    def config_notice(self, key: str, message: str, now: Optional[float] = None) -> None:
+        """A P1 config fault from outside the tick: pushed at most once a day."""
+        now = time.time() if now is None else now
+        self._notice(f"config:{key}", message, 1, now, dry_run=False)
+        save_state(self.state_file, self.state)
+
     def _prune_notices(self, now: float) -> None:
         self.state.notices = {
             k: ts for k, ts in self.state.notices.items() if now - ts < NOTICE_INTERVAL_S
@@ -306,7 +318,8 @@ def _build(logger: logging.Logger, deco: DecoClient) -> IotGatekeeper:
     return IotGatekeeper(gk, deco, network_notifier(), logger, state_file)
 
 
-def _run(args: argparse.Namespace, logger: logging.Logger) -> None:
+def _run(args: argparse.Namespace, logger: logging.Logger) -> Optional[IotGatekeeper]:
+    """The gatekeeper after a live `check`, for the new-device ledger; else None."""
     deco = _deco()
     gatekeeper = _build(logger, deco)
     if args.command == "snapshot":
@@ -321,6 +334,36 @@ def _run(args: argparse.Namespace, logger: logging.Logger) -> None:
         print(f"{'would block' if args.dry_run else 'blocked'}={len(done)}")
         labels = get_config().network_check.deco_names
         _sync_labels(deco, gatekeeper.state, labels, logger, args.dry_run)
+        if not args.dry_run:
+            return gatekeeper
+    return None
+
+
+def _track_new_devices(gatekeeper: IotGatekeeper, logger: logging.Logger) -> None:
+    """Record first joins on every SSID, after the Deco admin lock is released:
+    the probes need no Deco access and must not hold up the watchdog. Only after
+    a clean read (`clients` is empty otherwise). Never alters access. A bad MAC
+    in its config pushes once a day; any other failure is logged only."""
+    cfg = get_config()
+    devices = cfg.network_check.new_devices
+    if not devices.enabled or not gatekeeper.clients:
+        return
+    try:
+        tracker = NewDeviceTracker(
+            state_file=os.path.join(cfg.paths.logging_dir, devices.state_file),
+            ledger_file=os.path.join(cfg.paths.logging_dir, devices.ledger_file),
+            watch_macs=list(devices.watch_macs),
+            labels=dict(cfg.network_check.deco_names or {}),
+            notifier=network_notifier(),
+            logger=logger,
+        )
+    except ValueError as err:
+        gatekeeper.config_notice("new_devices", f"New-device ledger off: bad MAC in config: {err}")
+        return
+    try:
+        tracker.track(gatekeeper.clients)
+    except Exception as err:
+        logger.error("New-device ledger failed: %s", err)
 
 
 def _sync_labels(
@@ -358,11 +401,14 @@ def main() -> None:
     log_invocation(logger)
     try:
         with deco_admin_lock():
-            _run(args, logger)
+            gatekeeper = _run(args, logger)
     except LockTimeoutError:
         logger.warning("Another script holds the Deco admin session; skipping this tick")
         if args.command != "check":
             raise SystemExit(f"{args.command}: the Deco admin session is busy; try again") from None
+        return
+    if gatekeeper is not None:
+        _track_new_devices(gatekeeper, logger)
 
 
 if __name__ == "__main__":
