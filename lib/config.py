@@ -484,6 +484,19 @@ class IotGatekeeperConfig:
 
 
 @dataclass
+class NewDevicesConfig:
+    """Record every device that first joins any SSID; rides on the gatekeeper tick.
+
+    Watched MACs are household data, so they are set only in local.yaml.
+    """
+
+    enabled: bool
+    state_file: str
+    ledger_file: str
+    watch_macs: list[str]
+
+
+@dataclass
 class NetworkCheckConfig:
     """Network bandwidth monitoring configuration"""
 
@@ -491,6 +504,7 @@ class NetworkCheckConfig:
     min_ul_bw: int
     uplink_watchdog: UplinkWatchdogConfig
     iot_gatekeeper: IotGatekeeperConfig
+    new_devices: NewDevicesConfig
     # Deco client labels, MAC -> label; household data, so set only in local.yaml.
     deco_names: dict[str, str] = field(default_factory=dict)
 
