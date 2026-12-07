@@ -452,7 +452,10 @@ A debugging session lost hours on a device that was isolated in the Deco app. It
 was recorded only in a private notes file, so its 0-packet captures and failed probes read as
 "idle", not "unreachable". The Deco local API can neither read nor write client isolation, so
 nothing in this module could see it. Now `isolated_macs` copies the app's list into config, and
-`isolation_check.py` alerts when what the host can reach disagrees with that copy, both ways.
+`isolation_check.py` pushes when a listed device answers, and logs an unlisted silent one.
+The first prod scan (2026-12-07) found 54 of 78 online clients silent, including open smart
+speakers, cameras and a soundbar: Wi-Fi power save drops ping and ARP for a tick, and their ARP
+entries flipped between FAILED and STALE. So "silent" is a hint, never an alert.
 The check counts a REACHABLE ARP entry as an answer, because some devices drop ping. Timing
 matters: between ticks the host keeps the entry STALE, a ping moves it to DELAY, and the kernel
 sends its unicast ARP probe only after `delay_first_probe_time` (5 s). Read `ip neigh` right

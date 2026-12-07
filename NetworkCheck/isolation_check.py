@@ -37,10 +37,10 @@ PING_TIMEOUT_S = 1
 ARP_PROBE_WAIT_S = 6.0
 # Each silent client costs ping + the ARP wait (~7 s), so probe many at once.
 MAX_PROBES_AT_ONCE = 32
-# isolation_lost: a security setting lapsed, act within hours. unlisted_isolated: the
-# config copy drifted from the app, fix when convenient.
-PRIORITY = {ISOLATION_LOST: 1}
-DEFAULT_PRIORITY = -1
+# isolation_lost: a security setting lapsed, act within hours. It is the only verdict
+# pushed: an answer is proof. unlisted_isolated is only logged, because a Wi-Fi device in
+# power save can miss both ping and ARP for a tick (seen on the prod host, 2026-12-07).
+LOST_PRIORITY = 1
 
 Reach = Callable[[str], bool]
 
@@ -113,17 +113,10 @@ def save_tracks(path: str, tracks: dict[str, Track]) -> None:
 
 
 def message(alert: Alert, ip: str, interface: str) -> str:
-    where = f"{alert.mac} · {ip} · {interface}"
-    if alert.verdict == ISOLATION_LOST:
-        return (
-            f"Isolation lost: {where}\n"
-            "Listed in isolated_macs, but it answers the host.\n"
-            "Isolate it again in the Deco app, or drop it from the list."
-        )
     return (
-        f"Probably isolated: {where}\n"
-        "Online, but silent to ARP and ping, and not in isolated_macs.\n"
-        "If the Deco app isolates it, add it to isolated_macs."
+        f"Isolation lost: {alert.mac} · {ip} · {interface}\n"
+        "Listed in isolated_macs, but it answers the host.\n"
+        "Isolate it again in the Deco app, or drop it from the list."
     )
 
 
@@ -163,8 +156,9 @@ class IsolationCheck:
         for alert in result.alerts:
             row = rows.get(alert.mac, {})
             self.logger.warning("Isolation check: %s %s", alert.verdict, alert.mac)
-            text = message(alert, str(row.get("ip")), str(row.get("interface")))
-            self._send(text, PRIORITY.get(alert.verdict, DEFAULT_PRIORITY))
+            if alert.verdict == ISOLATION_LOST:
+                text = message(alert, str(row.get("ip")), str(row.get("interface")))
+                self._send(text, LOST_PRIORITY)
         return result.alerts
 
     def _probe(self, targets: dict[str, str]) -> dict[str, bool]:
