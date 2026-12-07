@@ -509,6 +509,9 @@ class NetworkCheckConfig:
     new_devices: NewDevicesConfig
     # Deco client labels, MAC -> label; household data, so set only in local.yaml.
     deco_names: dict[str, str] = field(default_factory=dict)
+    # Copy of the Deco app's client-isolation list, which the local API cannot read.
+    # The gatekeeper tick alerts when a client's reachability disagrees with it.
+    isolated_macs: list[str] = field(default_factory=list)
 
 
 @dataclass

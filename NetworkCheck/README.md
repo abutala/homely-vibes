@@ -481,6 +481,35 @@ use `deco_watch` above. The first tick only records who is online. The file name
 grep AA-BB-CC-DD-EE-01 ~/logs/client_presence.jsonl | tee /tmp/presence.log
 ```
 
+### Client isolation check (`isolation_check.py`)
+
+The Deco app can isolate a client from the LAN, and the local API can neither read nor write
+that setting. An isolated client never answers this host's ARP or ping, so every probe and
+capture of it comes back empty and reads as an idle device. List those MACs by hand, as a copy
+of the app's list:
+
+```yaml
+# config/local.yaml
+network_check:
+  isolated_macs:
+    - "AA-BB-CC-DD-EE-01"  # isolated in the Deco app
+```
+
+While the gatekeeper is enabled, each tick that read the Deco cleanly pings every online client
+(not on guest, which is isolated by design), from the same client list: no second login. A
+client that drops ping but answers ARP counts as answering. It pushes, once per change:
+
+| Mismatch | Push |
+|---|---|
+| A listed MAC answers: isolation lost | P1 |
+| An unlisted MAC is silent: probably isolated, not in `isolated_macs` | P-1 |
+
+A reading counts after 3 ticks in a row, so a device that misses one ping does not push. A tick
+where fewer than 3 clients answer is skipped as a host that cannot probe. State is in
+`isolation_check_state.json` in the logging dir; a MAC not seen for 7 days is dropped. A
+malformed MAC in `isolated_macs` turns the check off and pushes a P1 once a day. Pushes and logs
+carry MAC, IP and SSID only.
+
 ### Alert priorities
 
 - **P1** — blocked nothing because of a refusal (cap, empty IoT network, a

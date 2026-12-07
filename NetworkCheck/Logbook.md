@@ -446,6 +446,16 @@ port, sent no Tuya broadcast and announced no mDNS name. Only its traffic could 
 - **A 600-byte snapshot cut the TLS certificate** after its first 520 bytes, so the full
   fingerprint was lost. Frames are now kept up to 2000 bytes, more than a full Ethernet frame.
 
+### Client isolation makes every probe silent (2026-12-07)
+
+A debugging session lost hours on a device that was isolated in the Deco app. Its isolation
+was recorded only in a private notes file, so its 0-packet captures and failed probes read as
+"idle", not "unreachable". The Deco local API can neither read nor write client isolation, so
+nothing in this module could see it. Now `isolated_macs` copies the app's list into config, and
+`isolation_check.py` alerts when what the host can reach disagrees with that copy, both ways.
+The check counts a REACHABLE ARP entry as an answer, because some devices drop ping; a STALE
+entry is only an old answer and proves nothing.
+
 ### A capture that failed in silence (2026-12-07)
 
 A second capture read the first one's file, and its zero packets read as an idle device. Two
