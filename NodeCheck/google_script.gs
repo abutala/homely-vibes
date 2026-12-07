@@ -2,7 +2,9 @@
 // Permanently deletes mail older than 30 days. Starred and "saved" mail is kept.
 //
 // Setup: paste into script.google.com, add the "Gmail API" service (identifier
-// "Gmail"), then run Install once. Uninstall stops the daily run.
+// "Gmail"), then run Install once. Uninstall stops the daily run. If batchDelete
+// reports missing scopes, add https://mail.google.com/ to oauthScopes in
+// appsscript.json.
 
 var SEARCH = "older_than:30d -is:starred -label:saved";
 var MAX_RUN_MS = 5 * 60 * 1000;  // Apps Script kills a run at 6 minutes
