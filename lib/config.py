@@ -493,6 +493,8 @@ class NewDevicesConfig:
     enabled: bool
     state_file: str
     ledger_file: str
+    # Online/offline transitions per MAC, one JSON line each, from the same read.
+    presence_file: str
     watch_macs: list[str]
 
 

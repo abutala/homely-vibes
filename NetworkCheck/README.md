@@ -442,6 +442,24 @@ network_check:
 
 The ledger and the push carry device names; the cron log carries MACs only.
 
+#### Presence log
+
+The same tick appends one line to `client_presence.jsonl` in the logging dir for each MAC that
+came online or went offline since the last tick, on every SSID:
+
+```json
+{"ts": "2026-12-07T10:15:00-0800", "mac": "AA-BB-CC-DD-EE-01", "event": "offline", "ip": "192.0.2.10", "interface": "iot"}
+```
+
+An `offline` line carries the IP and SSID the device had when last seen. The resolution is one
+tick (5 min): a device that drops out and back between two ticks leaves no line. The first tick only records who is online. The file name is
+`network_check.new_devices.presence_file`; it needs `new_devices.enabled`.
+
+```bash
+# One device's timeline
+grep AA-BB-CC-DD-EE-01 ~/logs/client_presence.jsonl | tee /tmp/presence.log
+```
+
 ### Alert priorities
 
 - **P1** — blocked nothing because of a refusal (cap, empty IoT network, a

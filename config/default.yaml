@@ -130,6 +130,7 @@ network_check:
     enabled: false         # needs iot_gatekeeper enabled: it reads the same client list
     state_file: "new_devices_state.json"
     ledger_file: "new_devices.jsonl"
+    presence_file: "client_presence.jsonl"  # online/offline events per MAC
     watch_macs: []         # set in local.yaml; alert on every join
 
 # === Browser Alert ===

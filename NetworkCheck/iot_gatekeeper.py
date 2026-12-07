@@ -352,6 +352,7 @@ def _track_new_devices(gatekeeper: IotGatekeeper, logger: logging.Logger) -> Non
         tracker = NewDeviceTracker(
             state_file=os.path.join(cfg.paths.logging_dir, devices.state_file),
             ledger_file=os.path.join(cfg.paths.logging_dir, devices.ledger_file),
+            presence_file=os.path.join(cfg.paths.logging_dir, devices.presence_file),
             watch_macs=list(devices.watch_macs),
             labels=dict(cfg.network_check.deco_names or {}),
             notifier=network_notifier(),

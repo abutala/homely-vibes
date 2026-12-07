@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from NetworkCheck.gatekeeper_policy import canonical_mac
+from NetworkCheck.presence import Present
 
 # Bit 1 of the first octet: set on a locally administered address, which is
 # what Private Wi-Fi Address on iOS, Android and macOS hands out.
@@ -27,11 +28,13 @@ def is_random_mac(mac: str) -> bool:
 @dataclass
 class Seen:
     """What survives between ticks: when each MAC was first seen, which watched
-    MACs were online on the last tick, and when each watched MAC last alerted."""
+    MACs were online on the last tick, when each watched MAC last alerted, and
+    every client online on the last tick (None before the first presence tick)."""
 
     first_seen: dict[str, float] = field(default_factory=dict)
     watch_online: list[str] = field(default_factory=list)
     watch_alerted: dict[str, float] = field(default_factory=dict)
+    online: Optional[Present] = None
 
 
 @dataclass(frozen=True)
