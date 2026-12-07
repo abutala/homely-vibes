@@ -16,6 +16,10 @@ def test_present_keys_on_canonical_mac_and_skips_offline_rows() -> None:
     assert got == {A: {"ip": "192.0.2.10", "interface": "main"}}
 
 
+def test_present_skips_a_malformed_mac_instead_of_raising() -> None:
+    assert present([row("not-a-mac"), row(A)]) == {A: {"ip": "192.0.2.10", "interface": "main"}}
+
+
 def test_first_tick_has_no_events() -> None:
     assert diff_presence(None, present([row(A)])) == []
 

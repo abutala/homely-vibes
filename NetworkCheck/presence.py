@@ -26,12 +26,18 @@ class PresenceEvent:
 
 
 def present(clients: list[dict[str, Any]]) -> Present:
-    """The online clients of one Deco read, keyed by canonical MAC."""
-    return {
-        canonical_mac(c["mac"]): {"ip": c.get("ip"), "interface": c.get("interface")}
-        for c in clients
-        if c.get("mac") and c.get("online", True)
-    }
+    """The online clients of one Deco read, keyed by canonical MAC. A row with a
+    missing or malformed MAC is skipped, so one bad row cannot fail the whole tick."""
+    rows: Present = {}
+    for c in clients:
+        if not c.get("online", True):
+            continue
+        try:
+            mac = canonical_mac(c.get("mac"))
+        except ValueError:
+            continue
+        rows[mac] = {"ip": c.get("ip"), "interface": c.get("interface")}
+    return rows
 
 
 def diff_presence(last: Optional[Present], now: Present) -> list[PresenceEvent]:
