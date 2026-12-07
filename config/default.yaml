@@ -513,7 +513,6 @@ apple_notes_backup:
   lock_wait_seconds: 1200          # > a worst-case run: ~685s export path + ~480s git
 
 # === Constants ===
-my_external_ip: "ddns.example.com"  # your DDNS hostname; set in local.yaml
 seconds_in_day: 86400
 
 # === ScreenShare launcher apps (make screenshare-app) ===

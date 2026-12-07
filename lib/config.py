@@ -626,7 +626,6 @@ class Config:
     prod_controller: ProdControllerConfig
     apple_notes_backup: AppleNotesBackupConfig
     screen_share: ScreenShareConfig
-    my_external_ip: str
     seconds_in_day: int
 
 
