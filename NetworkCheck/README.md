@@ -355,6 +355,26 @@ One blank label or malformed MAC renames nothing at all, and logs the error each
 A phone or laptop with a private
 (rotating) Wi-Fi address keeps its label only while the device keeps that address.
 
+### Watching clients live (`deco_watch.py`)
+
+Polls the Deco for a few MACs and prints one timestamped line per poll, each MAC
+`ONLINE <ip> <interface> up/down <x>/<y>` or `offline`. Use it to see a device drop and rejoin
+within seconds; the presence log below sees only one tick in five minutes. Read-only.
+
+```bash
+# Every 5 s until Ctrl-C
+uv run python -m NetworkCheck.deco_watch AA-BB-CC-DD-EE-01 AA-BB-CC-DD-EE-02 2>&1 | tee -i /tmp/deco_watch.log
+
+# Each full Deco row once (prints device names: run by hand)
+uv run python -m NetworkCheck.deco_watch --once AA-BB-CC-DD-EE-01 | tee /tmp/deco_watch_once.log
+```
+
+`--interval` is at least 5 s: one Deco read takes 2 to 5 s. The admin account holds one session
+at a time, so the watch competes with the cron jobs: each poll takes the shared Deco admin lock
+(`deco_admin_lock`), and prints `skipped` while a cron job holds it. Run it on the host that runs
+the cron jobs, because the lock works only within one host. A failed read prints one line and
+the watch goes on. It logs in with `uplink_watchdog`'s Deco credential.
+
 ### Capturing a client's traffic (`client_capture.py`)
 
 For a device that the steps above cannot name: no open ports, no broadcast, no mDNS. It
@@ -452,7 +472,8 @@ came online or went offline since the last tick, on every SSID:
 ```
 
 An `offline` line carries the IP and SSID the device had when last seen. The resolution is one
-tick (5 min): a device that drops out and back between two ticks leaves no line. The first tick only records who is online. The file name is
+tick (5 min): a device that drops out and back between two ticks leaves no line. For seconds,
+use `deco_watch` above. The first tick only records who is online. The file name is
 `network_check.new_devices.presence_file`; it needs `new_devices.enabled`.
 
 ```bash
