@@ -10,12 +10,18 @@ from NetworkCheck.client_capture import (
     FIX_REPEATS,
     FRESH_CAP,
     SPOOF_INTERVAL,
+    DumpResult,
+    Outcome,
     Refused,
     arp_lookup,
     arp_reply,
     capture,
+    default_out,
     default_route,
+    dump_problem,
+    frames_from,
     reset_reply,
+    silence_problem,
 )
 from NetworkCheck.pcap_summary import mac_bytes
 
@@ -45,6 +51,11 @@ class FakeHost:
         self.fail = fail
         self.interrupt_at: float | None = None
         self.inbox: list[list[bytes]] = []
+        self.existing: set[str] = set()
+        # What tcpdump has written: by default one frame from the client.
+        self.data: bytes | None = pcap(tcp_frame())
+        self.dump_result: DumpResult = (0, "")
+        self.reads_at: list[float] = []
 
     def route(self) -> tuple[str, str]:
         return IFACE, GATEWAY
@@ -68,15 +79,23 @@ class FakeHost:
             raise KeyboardInterrupt
         self.rules = self.rules + [ip] if add else [r for r in self.rules if r != ip]
 
-    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], None]:
+    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], DumpResult]:
         if self.fail == "dump":
             raise OSError("no tcpdump")
         self.dumping = True
 
-        def stop() -> None:
+        def stop() -> DumpResult:
             self.dumping = False
+            return self.dump_result
 
         return stop
+
+    def exists(self, path: str) -> bool:
+        return path in self.existing
+
+    def read_capture(self, path: str) -> bytes | None:
+        self.reads_at.append(self.clock)
+        return self.data
 
     def send(self, iface: str, frame: bytes) -> None:
         self.sent.append(frame)
@@ -98,8 +117,33 @@ class FakeHost:
         return self.clock
 
 
+OUT = "/captures/out.pcap"
+
+
+def run_outcome(
+    host: FakeHost,
+    mac: str = CLIENT_MAC,
+    secs: int = 60,
+    reset: bool = False,
+    silence_secs: int = 30,
+    said: list[str] | None = None,
+) -> Outcome:
+    say = (lambda _: None) if said is None else said.append
+    return capture(host, CLIENT, mac, secs, OUT, say, reset, silence_secs)
+
+
 def run(host: FakeHost, mac: str = CLIENT_MAC, secs: int = 60, reset: bool = False) -> list[str]:
-    return capture(host, CLIENT, mac, secs, "/tmp/out.pcap", lambda _: None, reset)
+    outcome = run_outcome(host, mac, secs, reset)
+    assert outcome.problems == []
+    return outcome.failed_restores
+
+
+def pcap(*records: bytes) -> bytes:
+    """A classic little-endian pcap holding `records`, one second apart."""
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    for i, frame in enumerate(records):
+        out += struct.pack("<IIII", i, 0, len(frame), len(frame)) + frame
+    return out
 
 
 def tcp_frame(
@@ -359,3 +403,81 @@ class TestCapture:
         with pytest.raises(Refused, match=why):
             run(host, mac=mac, secs=secs)
         assert host.sysctls == ORIGINAL and host.rules == [] and host.sent == []
+
+
+class TestFailsLoudly:
+    def test_default_out_is_new_per_run(self) -> None:
+        assert default_out("20261207-101500") == "/tmp/client_capture-20261207-101500.pcap"
+        assert default_out("20261207-101500") != default_out("20261207-101501")
+
+    def test_only_the_clients_own_frames_count(self) -> None:
+        forwarded = tcp_frame(src_mac=HOST_MAC, dst_mac=GATEWAY_MAC)
+        assert frames_from(pcap(tcp_frame(), forwarded, tcp_frame()), CLIENT_MAC) == 2
+        assert frames_from(pcap(forwarded), CLIENT_MAC) == 0
+
+    @pytest.mark.parametrize(
+        ("data", "why"),
+        [
+            (None, "tcpdump wrote nothing"),
+            (b"", "tcpdump wrote nothing"),
+            (b"junk" * 10, "not a pcap"),
+            (pcap(), f"no frames from {CLIENT_MAC} in 30 s: device isolated or offline"),
+        ],
+    )
+    def test_silence_problem(self, data: bytes | None, why: str) -> None:
+        problem = silence_problem(data, OUT, CLIENT_MAC, 30)
+        assert problem is not None and why in problem
+
+    def test_a_heard_client_is_no_problem(self) -> None:
+        assert silence_problem(pcap(tcp_frame()), OUT, CLIENT_MAC, 30) is None
+
+    @pytest.mark.parametrize(
+        ("result", "data", "why"),
+        [
+            ((0, ""), pcap(), None),
+            ((-15, ""), pcap(), None),
+            ((1, "Permission denied\n"), pcap(), "tcpdump exited 1: Permission denied"),
+            ((1, ""), pcap(), "tcpdump exited 1: no message"),
+            ((0, ""), None, "tcpdump wrote nothing"),
+        ],
+    )
+    def test_dump_problem(self, result: DumpResult, data: bytes | None, why: str | None) -> None:
+        problem = dump_problem(result, data, OUT)
+        assert (problem is None) if why is None else (problem is not None and why in problem)
+
+    def test_refuses_to_overwrite_an_existing_file(self) -> None:
+        host = FakeHost()
+        host.existing.add(OUT)
+        with pytest.raises(Refused, match="exists"):
+            run(host)
+        assert host.sysctls == ORIGINAL and host.rules == [] and host.sent == []
+
+    def test_a_silent_client_stops_the_capture_at_the_silence_mark(self) -> None:
+        host = FakeHost()
+        host.data = pcap()
+        outcome = run_outcome(host, secs=600, silence_secs=30)
+        assert outcome.problems == [
+            f"no frames from {CLIENT_MAC} in 30 s: device isolated or offline"
+        ]
+        assert 30 <= host.clock < 40
+        assert_restored(host)
+
+    def test_a_heard_client_runs_the_full_time(self) -> None:
+        host = FakeHost()
+        assert run_outcome(host, secs=60).problems == []
+        assert host.clock >= 60
+
+    def test_silence_secs_zero_never_stops(self) -> None:
+        host = FakeHost()
+        host.data = pcap()
+        assert run_outcome(host, secs=60, silence_secs=0).problems == []
+        assert host.clock >= 60
+
+    def test_a_failed_tcpdump_is_reported_with_its_stderr(self) -> None:
+        host = FakeHost()
+        host.dump_result = (1, "out.pcap: Permission denied\n")
+        said: list[str] = []
+        outcome = run_outcome(host, said=said)
+        assert outcome.problems == ["tcpdump exited 1: out.pcap: Permission denied"]
+        assert "tcpdump: out.pcap: Permission denied" in said
+        assert_restored(host)

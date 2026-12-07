@@ -369,9 +369,19 @@ sudo .venv/bin/python -B -m NetworkCheck.client_capture capture 192.0.2.10 AA-BB
 # Same, and make the device reconnect now, with no power cycle
 sudo .venv/bin/python -B -m NetworkCheck.client_capture capture 192.0.2.10 AA-BB-CC-DD-EE-01 --secs 180 --reset 2>&1 | tee -i /tmp/client_capture.log
 
-# Read a capture again, anywhere: no root needed
-uv run python -m NetworkCheck.client_capture summary /tmp/client_capture.pcap AA-BB-CC-DD-EE-01
+# Read a capture again, anywhere: no root needed. Use the file the capture printed.
+uv run python -m NetworkCheck.client_capture summary /tmp/client_capture-20261207-101500.pcap AA-BB-CC-DD-EE-01
 ```
+
+Each run writes a new file, `/tmp/client_capture-<timestamp>.pcap`, unless you pass `--out`. It
+refuses, changing nothing, when that file already exists. It fails, after the undo, and exits 1
+when:
+
+- tcpdump exits at once, or with an error: its stderr is printed on `tcpdump:` lines;
+- tcpdump wrote no file;
+- the client sent no frame in the first 30 s: `no frames from <mac> in 30 s: device isolated or
+  offline`. Change the 30 with `--silence-secs`; `0` never stops. A device isolated in the Deco
+  app (see `isolated_macs` below) always ends here.
 
 It tells only that client that the gateway is at this host, turns on forwarding with ICMP
 redirects off, allows the client in the `FORWARD` chain, and runs `tcpdump`. Every change is
