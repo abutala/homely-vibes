@@ -462,6 +462,14 @@ class TestFailsLoudly:
         assert 30 <= host.clock < 40
         assert_restored(host)
 
+    def test_a_silent_client_fails_when_secs_is_at_most_the_silence_mark(self) -> None:
+        host = FakeHost()
+        host.data = pcap()
+        assert run_outcome(host, secs=30, silence_secs=30).problems == [
+            f"no frames from {CLIENT_MAC} in 30 s: device isolated or offline"
+        ]
+        assert_restored(host)
+
     def test_a_heard_client_runs_the_full_time(self) -> None:
         host = FakeHost()
         assert run_outcome(host, secs=60).problems == []

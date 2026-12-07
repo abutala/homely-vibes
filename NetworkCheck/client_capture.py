@@ -377,6 +377,8 @@ def _redirect(
                 told.add(connection)
                 port = struct.unpack("!H", reply[34:36])[0]
                 say(f"reset {socket.inet_ntoa(reply[26:30])}:{port}")
+    if silence is not None:  # the capture ended before the check: run it now
+        silence[1]()
 
 
 def _repeat(host: Host, iface: str, frame: bytes) -> None:
