@@ -24,6 +24,10 @@ from NetworkCheck.deco_client import DecoClient
 from NetworkCheck.gatekeeper_policy import canonical_mac
 
 MIN_INTERVAL_S = 5.0
+# Wait this long for the admin lock, then skip the poll: a cron job holds it for a whole
+# tick, and a longer wait would stall the watch instead of saying so.
+LOCK_WAIT_S = 0.5
+BUSY = "skipped: another script holds the Deco admin session"
 
 Read = Callable[[], list[dict[str, Any]]]
 
@@ -81,13 +85,28 @@ def watch(
         try:
             say(f"{when}  {status_line(read(), macs)}")
         except LockTimeoutError:
-            say(f"{when}  skipped: another script holds the Deco admin session")
+            say(f"{when}  {BUSY}")
         except Exception as err:
             # Broad on purpose: one failed read is one line; the watch goes on.
             say(f"{when}  read failed: {err}")
         done += 1
         if polls is None or done < polls:
             sleep(max(0.0, interval - (clock() - started)))
+
+
+def once(read: Read, macs: list[str], say: Callable[[str], None]) -> int:
+    """Print each full row once. Returns the exit code: 1 when the read was skipped or
+    failed, with one line saying why."""
+    try:
+        rows = full_rows(read(), macs)
+    except LockTimeoutError:
+        say(BUSY)
+        return 1
+    except Exception as err:
+        say(f"read failed: {err}")
+        return 1
+    say("\n".join(rows))
+    return 0
 
 
 def _locked_reader(deco: DecoClient, lock_wait_s: float) -> Read:
@@ -115,10 +134,10 @@ def main() -> None:
     except ValueError as err:
         parser.error(str(err))
     wd = get_config().network_check.uplink_watchdog
-    read = _locked_reader(DecoClient(wd.deco_host, wd.deco_username, wd.deco_password), 60.0)
+    deco = DecoClient(wd.deco_host, wd.deco_username, wd.deco_password)
+    read = _locked_reader(deco, LOCK_WAIT_S)
     if args.once:
-        _say("\n".join(full_rows(read(), macs)))
-        return
+        raise SystemExit(once(read, macs, _say))
     try:
         watch(read, macs, args.interval, _say)
     except KeyboardInterrupt:

@@ -3,7 +3,7 @@
 from typing import Any
 
 from lib.file_lock import LockTimeoutError
-from NetworkCheck.deco_watch import full_rows, status_line, watch
+from NetworkCheck.deco_watch import full_rows, once, status_line, watch
 
 A, B = "AC-DE-48-00-00-01", "AC-DE-48-00-00-02"
 CLIENTS: list[dict[str, Any]] = [
@@ -67,3 +67,18 @@ def test_a_failed_read_prints_one_line_and_the_watch_goes_on() -> None:
         f"10:00:00  {A}: offline",
     ]
     assert clock.slept == [3.0, 3.0, 3.0]  # start to start, the read time taken off
+
+
+def test_once_prints_rows_and_exits_zero() -> None:
+    lines: list[str] = []
+    assert once(lambda: CLIENTS, [A], lines.append) == 0
+    assert "192.0.2.10" in lines[0]
+
+
+def test_once_says_busy_instead_of_a_traceback() -> None:
+    def busy() -> list[dict[str, Any]]:
+        raise LockTimeoutError("held")
+
+    lines: list[str] = []
+    assert once(busy, [A], lines.append) == 1
+    assert lines == ["skipped: another script holds the Deco admin session"]

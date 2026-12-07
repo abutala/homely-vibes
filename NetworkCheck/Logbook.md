@@ -453,8 +453,12 @@ was recorded only in a private notes file, so its 0-packet captures and failed p
 "idle", not "unreachable". The Deco local API can neither read nor write client isolation, so
 nothing in this module could see it. Now `isolated_macs` copies the app's list into config, and
 `isolation_check.py` alerts when what the host can reach disagrees with that copy, both ways.
-The check counts a REACHABLE ARP entry as an answer, because some devices drop ping; a STALE
-entry is only an old answer and proves nothing.
+The check counts a REACHABLE ARP entry as an answer, because some devices drop ping. Timing
+matters: between ticks the host keeps the entry STALE, a ping moves it to DELAY, and the kernel
+sends its unicast ARP probe only after `delay_first_probe_time` (5 s). Read `ip neigh` right
+after a failed ping and every ping-dropper reads as silent from the second tick on. So the
+check waits 6 s after a failed ping, then counts only REACHABLE; DELAY, PROBE, FAILED and
+INCOMPLETE after the wait are silent.
 
 ### A capture that failed in silence (2026-12-07)
 

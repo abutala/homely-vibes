@@ -371,9 +371,9 @@ uv run python -m NetworkCheck.deco_watch --once AA-BB-CC-DD-EE-01 | tee /tmp/dec
 
 `--interval` is at least 5 s: one Deco read takes 2 to 5 s. The admin account holds one session
 at a time, so the watch competes with the cron jobs: each poll takes the shared Deco admin lock
-(`deco_admin_lock`), and prints `skipped` while a cron job holds it. Run it on the host that runs
-the cron jobs, because the lock works only within one host. A failed read prints one line and
-the watch goes on. It logs in with `uplink_watchdog`'s Deco credential.
+(`deco_admin_lock`), waits at most 0.5 s for it, and prints `skipped` while a cron job holds it.
+Run it on the host that runs the cron jobs, because the lock works only within one host. A
+failed read prints one line and the watch goes on. `--once` prints that one line and exits 1. It logs in with `uplink_watchdog`'s Deco credential.
 
 ### Capturing a client's traffic (`client_capture.py`)
 
@@ -497,14 +497,17 @@ network_check:
 
 While the gatekeeper is enabled, each tick that read the Deco cleanly pings every online client
 (not on guest, which is isolated by design), from the same client list: no second login. A
-client that drops ping but answers ARP counts as answering. It pushes, once per change:
+client that drops ping but answers ARP counts as answering: after a failed ping the check waits
+6 s for the kernel's ARP probe, then reads `ip neigh`, and only `REACHABLE` is an answer. So a
+silent client costs about 7 s; up to 32 are probed at once. It pushes, once per change:
 
 | Mismatch | Push |
 |---|---|
 | A listed MAC answers: isolation lost | P1 |
 | An unlisted MAC is silent: probably isolated, not in `isolated_macs` | P-1 |
 
-A reading counts after 3 ticks in a row, so a device that misses one ping does not push. A tick
+A reading counts after 3 ticks in a row, both to set a mismatch and to clear it, so a device
+that misses one ping does not push, and one that flaps does not push again on each silent run. A tick
 where fewer than 3 clients answer is skipped as a host that cannot probe. State is in
 `isolation_check_state.json` in the logging dir; a MAC not seen for 7 days is dropped. A
 malformed MAC in `isolated_macs` turns the check off and pushes a P1 once a day. Pushes and logs

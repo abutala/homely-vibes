@@ -8,7 +8,12 @@ from typing import Any
 import pytest
 
 from NetworkCheck.conftest import FakeNotifier
-from NetworkCheck.isolation_check import IsolationCheck, neighbour_confirmed, probe_targets
+from NetworkCheck.isolation_check import (
+    IsolationCheck,
+    neighbour_confirmed,
+    probe_targets,
+    reachable,
+)
 from NetworkCheck.isolation_policy import (
     ISOLATION_LOST,
     OK,
@@ -64,6 +69,13 @@ class TestPolicy:
         flat = [a for tick in alerts for a in tick]
         assert flat == [Alert(A, UNLISTED_ISOLATED), Alert(A, UNLISTED_ISOLATED)]
 
+    def test_a_flapping_device_does_not_realert_on_each_silent_run(self) -> None:
+        # One answering tick between silent runs does not clear the verdict: clearing
+        # needs 3 answering ticks too, the same as setting it.
+        readings = [lan(a=False)] * 3 + [lan(a=True), lan(a=True)] + [lan(a=False)] * 3
+        flat = [a for tick in run_ticks(readings)[0] for a in tick]
+        assert flat == [Alert(A, UNLISTED_ISOLATED)]
+
     def test_a_blind_host_changes_nothing(self) -> None:
         tracks = {A: Track("silent", 2, OK, NOW)}
         result = assess({A: False, B: False, C: False, D: True}, frozenset(), tracks, NOW + TICK)
@@ -95,6 +107,9 @@ def test_guest_and_ipless_clients_are_not_probed() -> None:
     [
         ("192.0.2.10 dev eth0 lladdr ac:de:48:00:00:01 REACHABLE", True),
         ("192.0.2.10 dev eth0 lladdr ac:de:48:00:00:01 STALE", False),
+        ("192.0.2.10 dev eth0 lladdr ac:de:48:00:00:01 DELAY", False),
+        ("192.0.2.10 dev eth0 lladdr ac:de:48:00:00:01 PROBE", False),
+        ("192.0.2.10 dev eth0  INCOMPLETE", False),
         ("192.0.2.10 dev eth0  FAILED", False),
         ("", False),
     ],
@@ -149,3 +164,34 @@ def test_a_raising_probe_counts_as_silent_and_the_tick_goes_on(tmp_path: Path) -
     for i in range(3):
         alerts = check.check(lan_clients(), NOW + i * TICK)
     assert alerts == [Alert(B, UNLISTED_ISOLATED)]
+
+
+def probe_once(ping_ok: bool, states: list[str]) -> tuple[bool, list[str]]:
+    """Run `reachable` with a fake ping, sleep and `ip neigh`, recording the order."""
+    events: list[str] = []
+    entry = {"state": states[0]}
+
+    def sleep(secs: float) -> None:
+        events.append(f"sleep {secs:g}")
+        entry["state"] = states[-1]  # the kernel's probe cycle runs during the wait
+
+    def neigh(ip: str) -> str:
+        events.append(f"neigh {entry['state']}")
+        return f"{ip} dev eth0 lladdr ac:de:48:00:00:01 {entry['state']}"
+
+    ok = reachable("192.0.2.10", lambda ip: ping_ok, neigh, sleep, 6.0)
+    return ok, events
+
+
+def test_a_ping_answer_needs_no_arp_wait() -> None:
+    assert probe_once(True, ["DELAY"]) == (True, [])
+
+
+def test_an_arp_answer_is_read_only_after_the_probe_wait() -> None:
+    # Read at once, the entry is DELAY (no answer yet); after the wait it is REACHABLE.
+    assert not neighbour_confirmed("192.0.2.10 dev eth0 lladdr ac:de:48:00:00:01 DELAY")
+    assert probe_once(False, ["DELAY", "REACHABLE"]) == (True, ["sleep 6", "neigh REACHABLE"])
+
+
+def test_no_arp_answer_after_the_wait_is_silent() -> None:
+    assert probe_once(False, ["DELAY", "FAILED"]) == (False, ["sleep 6", "neigh FAILED"])

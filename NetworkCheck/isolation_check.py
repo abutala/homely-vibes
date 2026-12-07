@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 from dataclasses import asdict
 from typing import Any, Callable
 
@@ -30,7 +31,12 @@ from NetworkCheck.presence import present
 ALERT_TITLE = "Client isolation"
 GUEST_INTERFACE = "guest"
 PING_TIMEOUT_S = 1
-MAX_PROBES_AT_ONCE = 16
+# Between ticks the host's ARP entry for a client sits STALE. The ping moves it to DELAY,
+# and the kernel sends its unicast ARP probe only after delay_first_probe_time (5 s). Read
+# the entry before then and an ARP-answering device that drops ping reads as silent.
+ARP_PROBE_WAIT_S = 6.0
+# Each silent client costs ping + the ARP wait (~7 s), so probe many at once.
+MAX_PROBES_AT_ONCE = 32
 # isolation_lost: a security setting lapsed, act within hours. unlisted_isolated: the
 # config copy drifted from the app, fix when convenient.
 PRIORITY = {ISOLATION_LOST: 1}
@@ -50,24 +56,34 @@ def _ping(ip: str) -> bool:
 
 def neighbour_confirmed(ip_neigh: str) -> bool:
     """True when `ip neigh show <ip>` says REACHABLE: the client answered ARP within the
-    kernel's reachable time. STALE or DELAY is an old entry and proves nothing."""
+    kernel's reachable time. Read after the probe cycle, STALE, DELAY, PROBE, FAILED and
+    INCOMPLETE all mean no answer."""
     return "REACHABLE" in ip_neigh.split()
 
 
-def _neighbour(ip: str) -> bool:
-    """Linux only: without `ip` (macOS) the OSError reads as no answer."""
+def _ip_neigh(ip: str) -> str:
+    """Linux only: without `ip` (macOS) the OSError reads as no entry."""
     try:
-        out = subprocess.run(
+        return subprocess.run(
             ["ip", "neigh", "show", ip], capture_output=True, text=True, timeout=5, check=False
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return neighbour_confirmed(out)
+        return ""
 
 
-def reachable(ip: str) -> bool:
-    """Answers ping, or ARP when it drops ping. The ping makes the kernel ARP for it."""
-    return _ping(ip) or _neighbour(ip)
+def reachable(
+    ip: str,
+    ping: Callable[[str], bool] = _ping,
+    neigh: Callable[[str], str] = _ip_neigh,
+    sleep: Callable[[float], None] = time.sleep,
+    arp_wait_s: float = ARP_PROBE_WAIT_S,
+) -> bool:
+    """Answers ping, or ARP when it drops ping. The ping makes the kernel ARP for it;
+    on a failed ping, wait out the kernel's probe delay before reading the entry."""
+    if ping(ip):
+        return True
+    sleep(arp_wait_s)
+    return neighbour_confirmed(neigh(ip))
 
 
 def probe_targets(clients: list[dict[str, Any]]) -> dict[str, str]:
