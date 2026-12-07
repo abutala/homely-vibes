@@ -355,6 +355,26 @@ One blank label or malformed MAC renames nothing at all, and logs the error each
 A phone or laptop with a private
 (rotating) Wi-Fi address keeps its label only while the device keeps that address.
 
+### Watching clients live (`deco_watch.py`)
+
+Polls the Deco for a few MACs and prints one timestamped line per poll, each MAC
+`ONLINE <ip> <interface> up/down <x>/<y>` or `offline`. Use it to see a device drop and rejoin
+within seconds; the presence log below sees only one tick in five minutes. Read-only.
+
+```bash
+# Every 5 s until Ctrl-C
+uv run python -m NetworkCheck.deco_watch AA-BB-CC-DD-EE-01 AA-BB-CC-DD-EE-02 2>&1 | tee -i /tmp/deco_watch.log
+
+# Each full Deco row once (prints device names: run by hand)
+uv run python -m NetworkCheck.deco_watch --once AA-BB-CC-DD-EE-01 | tee /tmp/deco_watch_once.log
+```
+
+`--interval` is at least 5 s: one Deco read takes 2 to 5 s. The admin account holds one session
+at a time, so the watch competes with the cron jobs: each poll takes the shared Deco admin lock
+(`deco_admin_lock`), waits at most 0.5 s for it, and prints `skipped` while a cron job holds it.
+Run it on the host that runs the cron jobs, because the lock works only within one host. A
+failed read prints one line and the watch goes on. `--once` prints that one line and exits 1. It logs in with `uplink_watchdog`'s Deco credential.
+
 ### Capturing a client's traffic (`client_capture.py`)
 
 For a device that the steps above cannot name: no open ports, no broadcast, no mDNS. It
@@ -369,9 +389,19 @@ sudo .venv/bin/python -B -m NetworkCheck.client_capture capture 192.0.2.10 AA-BB
 # Same, and make the device reconnect now, with no power cycle
 sudo .venv/bin/python -B -m NetworkCheck.client_capture capture 192.0.2.10 AA-BB-CC-DD-EE-01 --secs 180 --reset 2>&1 | tee -i /tmp/client_capture.log
 
-# Read a capture again, anywhere: no root needed
-uv run python -m NetworkCheck.client_capture summary /tmp/client_capture.pcap AA-BB-CC-DD-EE-01
+# Read a capture again, anywhere: no root needed. Use the file the capture printed.
+uv run python -m NetworkCheck.client_capture summary /tmp/client_capture-20261207-101500.pcap AA-BB-CC-DD-EE-01
 ```
+
+Each run writes a new file, `/tmp/client_capture-<timestamp>.pcap`, unless you pass `--out`. It
+refuses, changing nothing, when that file already exists. It fails, after the undo, and exits 1
+when:
+
+- tcpdump exits at once, or with an error: its stderr is printed on `tcpdump:` lines;
+- tcpdump wrote no file;
+- the client sent no frame in the first 30 s: `no frames from <mac> in 30 s: device isolated or
+  offline`. Change the 30 with `--silence-secs`; `0` never stops. A device isolated in the Deco
+  app (see `isolated_macs` below) always ends here.
 
 It tells only that client that the gateway is at this host, turns on forwarding with ICMP
 redirects off, allows the client in the `FORWARD` chain, and runs `tcpdump`. Every change is
@@ -431,6 +461,57 @@ network_check:
 ```
 
 The ledger and the push carry device names; the cron log carries MACs only.
+
+#### Presence log
+
+The same tick appends one line to `client_presence.jsonl` in the logging dir for each MAC that
+came online or went offline since the last tick, on every SSID:
+
+```json
+{"ts": "2026-12-07T10:15:00-0800", "mac": "AA-BB-CC-DD-EE-01", "event": "offline", "ip": "192.0.2.10", "interface": "iot"}
+```
+
+An `offline` line carries the IP and SSID the device had when last seen. The resolution is one
+tick (5 min): a device that drops out and back between two ticks leaves no line. For seconds,
+use `deco_watch` above. The first tick only records who is online. The file name is
+`network_check.new_devices.presence_file`; it needs `new_devices.enabled`.
+
+```bash
+# One device's timeline
+grep AA-BB-CC-DD-EE-01 ~/logs/client_presence.jsonl | tee /tmp/presence.log
+```
+
+### Client isolation check (`isolation_check.py`)
+
+The Deco app can isolate a client from the LAN, and the local API can neither read nor write
+that setting. An isolated client never answers this host's ARP or ping, so every probe and
+capture of it comes back empty and reads as an idle device. List those MACs by hand, as a copy
+of the app's list:
+
+```yaml
+# config/local.yaml
+network_check:
+  isolated_macs:
+    - "AA-BB-CC-DD-EE-01"  # isolated in the Deco app
+```
+
+While the gatekeeper is enabled, each tick that read the Deco cleanly pings every online client
+(not on guest, which is isolated by design), from the same client list: no second login. A
+client that drops ping but answers ARP counts as answering: after a failed ping the check waits
+6 s for the kernel's ARP probe, then reads `ip neigh`, and only `REACHABLE` is an answer. So a
+silent client costs about 7 s; up to 32 are probed at once. It pushes, once per change:
+
+| Mismatch | Push |
+|---|---|
+| A listed MAC answers: isolation lost | P1 |
+| An unlisted MAC is silent: probably isolated, not in `isolated_macs` | P-1 |
+
+A reading counts after 3 ticks in a row, both to set a mismatch and to clear it, so a device
+that misses one ping does not push, and one that flaps does not push again on each silent run. A tick
+where fewer than 3 clients answer is skipped as a host that cannot probe. State is in
+`isolation_check_state.json` in the logging dir; a MAC not seen for 7 days is dropped. A
+malformed MAC in `isolated_macs` turns the check off and pushes a P1 once a day. Pushes and logs
+carry MAC, IP and SSID only.
 
 ### Alert priorities
 

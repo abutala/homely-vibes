@@ -15,6 +15,7 @@ Layout:
     gatekeeper_policy.py -- who to block; pure and testable
     deco_names.py        -- client labels from config, re-applied each tick
     new_devices.py       -- ledger of first joins on every SSID, from the same read
+    isolation_check.py   -- isolated_macs against what the host can reach, same read
     deco_client.py       -- the Deco local admin API (blocklist verbs)
     common.py            -- notifier, invocation banner, shared Deco admin lock
 
@@ -36,6 +37,7 @@ from lib.notifications import Notifier
 from NetworkCheck.common import deco_admin_lock, log_invocation, network_notifier
 from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient
 from NetworkCheck.deco_names import NameControl, canonical_names, sync_names
+from NetworkCheck.isolation_check import IsolationCheck
 from NetworkCheck.new_devices import NewDeviceTracker
 from NetworkCheck.gatekeeper_policy import (
     IOT_INTERFACE,
@@ -47,6 +49,7 @@ from NetworkCheck.gatekeeper_policy import (
 )
 
 ALERT_TITLE = "IoT Gatekeeper"
+ISOLATION_STATE_FILE = "isolation_check_state.json"
 NOTICE_INTERVAL_S = 86400
 AUTH_PAUSE_S = 3600
 # The Deco times out on ~2% of reads and never twice in a row (Logbook), and
@@ -352,6 +355,7 @@ def _track_new_devices(gatekeeper: IotGatekeeper, logger: logging.Logger) -> Non
         tracker = NewDeviceTracker(
             state_file=os.path.join(cfg.paths.logging_dir, devices.state_file),
             ledger_file=os.path.join(cfg.paths.logging_dir, devices.ledger_file),
+            presence_file=os.path.join(cfg.paths.logging_dir, devices.presence_file),
             watch_macs=list(devices.watch_macs),
             labels=dict(cfg.network_check.deco_names or {}),
             notifier=network_notifier(),
@@ -364,6 +368,29 @@ def _track_new_devices(gatekeeper: IotGatekeeper, logger: logging.Logger) -> Non
         tracker.track(gatekeeper.clients)
     except Exception as err:
         logger.error("New-device ledger failed: %s", err)
+
+
+def _check_isolation(gatekeeper: IotGatekeeper, logger: logging.Logger) -> None:
+    """Probe every online client against `isolated_macs`, after the Deco admin lock
+    is released and only after a clean read. A bad MAC in the list pushes once a
+    day; any other failure is logged only."""
+    if not gatekeeper.clients:
+        return
+    cfg = get_config()
+    try:
+        check = IsolationCheck(
+            state_file=os.path.join(cfg.paths.logging_dir, ISOLATION_STATE_FILE),
+            isolated_macs=list(cfg.network_check.isolated_macs),
+            notifier=network_notifier(),
+            logger=logger,
+        )
+    except ValueError as err:
+        gatekeeper.config_notice("isolated_macs", f"Isolation check off: bad MAC: {err}")
+        return
+    try:
+        check.check(gatekeeper.clients, time.time())
+    except Exception as err:
+        logger.error("Isolation check failed: %s", err)
 
 
 def _sync_labels(
@@ -409,6 +436,7 @@ def main() -> None:
         return
     if gatekeeper is not None:
         _track_new_devices(gatekeeper, logger)
+        _check_isolation(gatekeeper, logger)
 
 
 if __name__ == "__main__":

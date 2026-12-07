@@ -493,6 +493,8 @@ class NewDevicesConfig:
     enabled: bool
     state_file: str
     ledger_file: str
+    # Online/offline transitions per MAC, one JSON line each, from the same read.
+    presence_file: str
     watch_macs: list[str]
 
 
@@ -507,6 +509,9 @@ class NetworkCheckConfig:
     new_devices: NewDevicesConfig
     # Deco client labels, MAC -> label; household data, so set only in local.yaml.
     deco_names: dict[str, str] = field(default_factory=dict)
+    # Copy of the Deco app's client-isolation list, which the local API cannot read.
+    # The gatekeeper tick alerts when a client's reachability disagrees with it.
+    isolated_macs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -621,7 +626,6 @@ class Config:
     prod_controller: ProdControllerConfig
     apple_notes_backup: AppleNotesBackupConfig
     screen_share: ScreenShareConfig
-    my_external_ip: str
     seconds_in_day: int
 
 

@@ -55,6 +55,7 @@ def tracker(
     return NewDeviceTracker(
         state_file=str(tmp_path / "state.json"),
         ledger_file=str(tmp_path / "ledger.jsonl"),
+        presence_file=str(tmp_path / "presence.jsonl"),
         watch_macs=watch or [],
         labels=labels or {},
         notifier=notifier,
@@ -123,6 +124,7 @@ def test_a_failed_probe_still_records_and_pushes(tmp_path: Path) -> None:
     t = NewDeviceTracker(
         state_file=str(tmp_path / "state.json"),
         ledger_file=str(tmp_path / "ledger.jsonl"),
+        presence_file=str(tmp_path / "presence.jsonl"),
         watch_macs=[],
         labels={},
         notifier=n,
@@ -163,6 +165,7 @@ def test_enrichment_stops_when_the_tick_budget_is_spent(tmp_path: Path) -> None:
     t = NewDeviceTracker(
         state_file=str(tmp_path / "state.json"),
         ledger_file=str(tmp_path / "ledger.jsonl"),
+        presence_file=str(tmp_path / "presence.jsonl"),
         watch_macs=[],
         labels={},
         notifier=n,
@@ -186,6 +189,7 @@ def test_a_raising_vendor_lookup_still_records_and_pushes(tmp_path: Path) -> Non
     t = NewDeviceTracker(
         state_file=str(tmp_path / "state.json"),
         ledger_file=str(tmp_path / "ledger.jsonl"),
+        presence_file=str(tmp_path / "presence.jsonl"),
         watch_macs=[],
         labels={},
         notifier=n,
@@ -221,3 +225,28 @@ def test_state_is_saved_before_any_push(tmp_path: Path) -> None:
 def test_a_malformed_watch_mac_raises_at_construction(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         tracker(tmp_path, FakeNotifier(), Probes(), watch=["not-a-mac"])
+
+
+def presence(tmp_path: Path) -> list[dict[str, Any]]:
+    path = tmp_path / "presence.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_presence_log_records_joins_and_departures_from_the_same_list(tmp_path: Path) -> None:
+    n, p = FakeNotifier(), Probes()
+    tracker(tmp_path, n, p).track([client(VENDOR)], NOW)
+    assert presence(tmp_path) == []
+    tracker(tmp_path, n, p).track([client(RANDOM, "main")], NOW + 300)
+    events = [(e["mac"], e["event"], e["interface"]) for e in presence(tmp_path)]
+    assert events == [(RANDOM, "online", "main"), (VENDOR, "offline", "iot")]
+    assert {"ts", "ip"} <= presence(tmp_path)[0].keys()
+
+
+def test_presence_state_from_before_the_log_is_a_baseline(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"first_seen": {VENDOR: NOW}}))
+    tracker(tmp_path, FakeNotifier(), Probes()).track([client(RANDOM, "main")], NOW + 300)
+    assert presence(tmp_path) == []
+    assert json.loads(state.read_text())["online"] == {
+        RANDOM: {"ip": "192.168.1.91", "interface": "main"}
+    }

@@ -446,6 +446,35 @@ port, sent no Tuya broadcast and announced no mDNS name. Only its traffic could 
 - **A 600-byte snapshot cut the TLS certificate** after its first 520 bytes, so the full
   fingerprint was lost. Frames are now kept up to 2000 bytes, more than a full Ethernet frame.
 
+### Client isolation makes every probe silent (2026-12-07)
+
+A debugging session lost hours on a device that was isolated in the Deco app. Its isolation
+was recorded only in a private notes file, so its 0-packet captures and failed probes read as
+"idle", not "unreachable". The Deco local API can neither read nor write client isolation, so
+nothing in this module could see it. Now `isolated_macs` copies the app's list into config, and
+`isolation_check.py` alerts when what the host can reach disagrees with that copy, both ways.
+The check counts a REACHABLE ARP entry as an answer, because some devices drop ping. Timing
+matters: between ticks the host keeps the entry STALE, a ping moves it to DELAY, and the kernel
+sends its unicast ARP probe only after `delay_first_probe_time` (5 s). Read `ip neigh` right
+after a failed ping and every ping-dropper reads as silent from the second tick on. So the
+check waits 6 s after a failed ping, then counts only REACHABLE; DELAY, PROBE, FAILED and
+INCOMPLETE after the wait are silent.
+
+### A capture that failed in silence (2026-12-07)
+
+A second capture read the first one's file, and its zero packets read as an idle device. Two
+causes stacked:
+
+- **`fs.protected_regular=2` stops root from rewriting another user's file in sticky `/tmp`.**
+  On Debian, tcpdump drops to the `tcpdump` user, so the first run's fixed
+  `/tmp/client_capture.pcap` was tcpdump-owned. The second run's tcpdump could not open it and
+  exited at once. Its stderr went to `/dev/null`, so nothing said so, and `summary` read the
+  stale file. Now each run writes a new timestamped file, refuses an existing one, and prints
+  tcpdump's stderr and fails on its exit code.
+- **The device was isolated in the Deco app.** An isolated client never answers the host's ARP,
+  so the redirect never lands and the capture stays empty, which looks just like a device with
+  nothing to say. Now a capture with no frame from the client after 30 s stops and says so.
+
 ## Landmines
 
 - **IoT SSID reachability from the wired host varies.** An earlier measurement found a plug on

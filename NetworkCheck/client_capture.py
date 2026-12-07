@@ -29,8 +29,10 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import NoReturn, Protocol
@@ -42,13 +44,19 @@ from NetworkCheck.pcap_summary import (
     FLAG_RST,
     FLAG_SYN,
     TCP,
+    frames,
     mac_bytes,
     report,
     summarize,
 )
 
-DEFAULT_OUT = "/tmp/client_capture.pcap"
+OUT_DIR = "/tmp"
 MIN_SECS, MAX_SECS = 30, 1800
+# No frame from the client by then means it cannot be reached: isolated in the Deco app,
+# asleep or offline. Recording on would only produce an empty file that reads as "idle".
+DEFAULT_SILENCE_SECS = 30
+# tcpdump that cannot open its interface or file exits within this time.
+DUMP_START_SECS = 1.0
 SPOOF_INTERVAL = 0.1
 FIX_REPEATS = 5
 ETH_P_IP = 0x0800
@@ -74,6 +82,26 @@ class Refused(Exception):
     """A pre-flight check failed. Nothing was changed."""
 
 
+class CaptureFailed(Exception):
+    """tcpdump did not start. What was changed has been undone."""
+
+
+class _Silent(Exception):
+    """The capture has nothing to show; stop recording. The message says why."""
+
+
+# tcpdump's exit code (None: never stopped) and everything it wrote to stderr.
+DumpResult = tuple[int | None, str]
+
+
+@dataclass
+class Outcome:
+    """What a capture run left to report. Empty lists and None mean a clean run."""
+
+    failed_restores: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
 class Host(Protocol):
     def route(self) -> tuple[str, str]: ...
     def own_mac(self, iface: str) -> str: ...
@@ -81,7 +109,9 @@ class Host(Protocol):
     def get_sysctl(self, key: str) -> str: ...
     def set_sysctl(self, key: str, value: str) -> None: ...
     def forward_rule(self, add: bool, ip: str) -> None: ...
-    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], None]: ...
+    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], DumpResult]: ...
+    def exists(self, path: str) -> bool: ...
+    def read_capture(self, path: str) -> bytes | None: ...
     def send(self, iface: str, frame: bytes) -> None: ...
     def own_ip(self, gateway: str) -> str: ...
     def listen(self, iface: str, secs: float) -> list[bytes]: ...
@@ -186,6 +216,45 @@ def same_mac(a: str, b: str) -> bool:
     return mac_bytes(a) == mac_bytes(b)
 
 
+def default_out(stamp: str) -> str:
+    """A new file per run. A fixed name failed silently: with fs.protected_regular=2 root
+    cannot rewrite the tcpdump-owned file of an earlier run in sticky /tmp, so tcpdump
+    exited at once and `summary` read the stale capture."""
+    return os.path.join(OUT_DIR, f"client_capture-{stamp}.pcap")
+
+
+def frames_from(data: bytes, client_mac: str) -> int:
+    """How many frames in a pcap the client sent. A forwarded frame is recorded twice,
+    in and out, and only the inbound copy carries the client's source MAC."""
+    src = mac_bytes(client_mac)
+    return sum(1 for _, frame in frames(data) if frame[6:12] == src)
+
+
+def silence_problem(data: bytes | None, out: str, client_mac: str, secs: int) -> str | None:
+    """Why the capture so far has nothing to show, or None when the client was heard."""
+    if not data:
+        return f"tcpdump wrote nothing to {out}"
+    try:
+        heard = frames_from(data, client_mac)
+    except ValueError as err:
+        return f"{out} is not a pcap: {err}"
+    if heard:
+        return None
+    return f"no frames from {client_mac} in {secs} s: device isolated or offline"
+
+
+def dump_problem(result: DumpResult, data: bytes | None, out: str) -> str | None:
+    """A tcpdump failure, from its exit code and whether it wrote a file. SIGTERM is how
+    the capture stops it, so -SIGTERM counts as a clean exit."""
+    code, stderr = result
+    if code not in (None, 0, -signal.SIGTERM):
+        detail = stderr.strip() or "no message"
+        return f"tcpdump exited {code}: {detail}"
+    if not data:
+        return f"tcpdump wrote nothing to {out}"
+    return None
+
+
 def capture(
     host: Host,
     client_ip: str,
@@ -194,10 +263,14 @@ def capture(
     out: str,
     say: Callable[[str], None],
     reset: bool = False,
-) -> list[str]:
-    """Redirect, record and restore. Returns the restore steps that failed (none, normally)."""
+    silence_secs: int = DEFAULT_SILENCE_SECS,
+) -> Outcome:
+    """Redirect, record and restore. Returns the restore steps that failed and what went
+    wrong with the recording (neither, normally)."""
     if not MIN_SECS <= secs <= MAX_SECS:
         raise Refused(f"--secs must be {MIN_SECS}-{MAX_SECS}")
+    if host.exists(out):
+        raise Refused(f"{out} exists; pass a new --out")
     try:
         mac_bytes(client_mac)
     except ValueError as err:
@@ -237,21 +310,38 @@ def capture(
         for key, value in saved.items():
             host.set_sysctl(key, value)
 
+    def heard() -> None:
+        problem = silence_problem(host.read_capture(out), out, client_mac, silence_secs)
+        if problem:
+            raise _Silent(problem)
+
+    dumped: list[DumpResult] = []
+    outcome = Outcome()
     try:
         undo.append(("sysctls", restore_sysctls))
         for key, value in forwarding.items():
             host.set_sysctl(key, value)
         undo.append(("firewall rules", lambda: host.forward_rule(False, client_ip)))
         host.forward_rule(True, client_ip)
-        undo.append(("tcpdump", host.start_dump(iface, client_ip, out)))
+        stop_dump = host.start_dump(iface, client_ip, out)
+        undo.append(("tcpdump", lambda: dumped.append(stop_dump())))
         undo.append(("client ARP entry", lambda: _repeat(host, iface, fix)))
         say(f"capturing {client_ip} for {secs}s -> {out}" + (", with resets" if reset else ""))
-        _redirect(host, iface, spoof, secs, answer, say)
+        silence = (silence_secs, heard) if silence_secs > 0 else None
+        _redirect(host, iface, spoof, secs, answer, say, silence)
     except KeyboardInterrupt:
         say("stopped early")
+    except _Silent as err:
+        outcome.problems.append(str(err))
     finally:
-        failed = _undo_all(reversed(undo), say)
-    return failed
+        outcome.failed_restores = _undo_all(reversed(undo), say)
+    for code, stderr in dumped:
+        for line in stderr.strip().splitlines():
+            say(f"tcpdump: {line}")
+        problem = dump_problem((code, stderr), host.read_capture(out), out)
+        if problem and problem not in outcome.problems:
+            outcome.problems.append(problem)
+    return outcome
 
 
 def _redirect(
@@ -261,12 +351,18 @@ def _redirect(
     secs: int,
     answer: Callable[[bytes], bytes | None] | None,
     say: Callable[[str], None],
+    silence: tuple[int, Callable[[], None]] | None = None,
 ) -> None:
     """Repeat the redirect until `secs` pass. With `answer`, read the client's frames between
-    repeats and send the reset it returns for each. Each connection is reported once."""
+    repeats and send the reset it returns for each. Each connection is reported once. With
+    `silence` (secs, check), run the check once that many seconds in; it raises to stop."""
     told: set[bytes] = set()
-    end = host.now() + secs
+    start = host.now()
+    end = start + secs
     while host.now() < end:
+        if silence is not None and host.now() - start >= silence[0]:
+            silence[1]()
+            silence = None
         host.send(iface, spoof)
         if answer is None:
             host.sleep(SPOOF_INTERVAL)
@@ -281,6 +377,8 @@ def _redirect(
                 told.add(connection)
                 port = struct.unpack("!H", reply[34:36])[0]
                 say(f"reset {socket.inet_ntoa(reply[26:30])}:{port}")
+    if silence is not None:  # the capture ended before the check: run it now
+        silence[1]()
 
 
 def _repeat(host: Host, iface: str, frame: bytes) -> None:
@@ -335,13 +433,26 @@ class LinuxHost:
             rule = ["FORWARD", side, ip, "-j", "ACCEPT"]
             subprocess.run(["iptables", "-I" if add else "-D", *rule], check=True)
 
-    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], None]:
+    def start_dump(self, iface: str, ip: str, out: str) -> Callable[[], DumpResult]:
+        """Start tcpdump, its stderr kept in a file (a pipe nobody reads can fill and
+        block it). Raises CaptureFailed when it exits at once, with what it said."""
+        err = tempfile.TemporaryFile()
         dump = subprocess.Popen(
-            ["tcpdump", "-i", iface, "-s", "2000", "-U", "-w", out, "host", ip],
-            stderr=subprocess.DEVNULL,
+            ["tcpdump", "-i", iface, "-s", "2000", "-U", "-w", out, "host", ip], stderr=err
         )
 
-        def stop() -> None:
+        def said() -> str:
+            err.seek(0)
+            return err.read().decode("utf-8", "replace")
+
+        try:
+            code = dump.wait(timeout=DUMP_START_SECS)
+        except subprocess.TimeoutExpired:
+            code = None
+        if code is not None:
+            raise CaptureFailed(f"tcpdump exited {code}: {said().strip() or 'no message'}")
+
+        def stop() -> DumpResult:
             dump.terminate()
             try:
                 dump.wait(timeout=10)
@@ -350,8 +461,18 @@ class LinuxHost:
                 dump.wait()
             if os.path.exists(out):
                 os.chmod(out, 0o644)
+            return dump.returncode, said()
 
         return stop
+
+    def exists(self, path: str) -> bool:
+        return os.path.lexists(path)
+
+    def read_capture(self, path: str) -> bytes | None:
+        try:
+            return Path(path).read_bytes()
+        except FileNotFoundError:
+            return None
 
     def send(self, iface: str, frame: bytes) -> None:
         if self._sock is None:
@@ -412,7 +533,13 @@ def main() -> int:
     cap.add_argument("ip")
     cap.add_argument("mac")
     cap.add_argument("--secs", type=int, default=600)
-    cap.add_argument("--out", default=DEFAULT_OUT)
+    cap.add_argument("--out", help="new pcap file; default: a timestamped file in /tmp")
+    cap.add_argument(
+        "--silence-secs",
+        type=int,
+        default=DEFAULT_SILENCE_SECS,
+        help="stop and fail when the client has sent no frame by then; 0 never stops",
+    )
     cap.add_argument(
         "--reset",
         action="store_true",
@@ -429,17 +556,26 @@ def main() -> int:
     if os.geteuid() != 0:
         print("capture needs root: run it with sudo", file=sys.stderr)
         return 2
+    out = args.out or default_out(time.strftime("%Y%m%d-%H%M%S"))
     signal.signal(signal.SIGTERM, _interrupt)
     signal.signal(signal.SIGHUP, _interrupt)
     try:
-        failed = capture(LinuxHost(), args.ip, args.mac, args.secs, args.out, _say, args.reset)
+        outcome = capture(
+            LinuxHost(), args.ip, args.mac, args.secs, out, _say, args.reset, args.silence_secs
+        )
     except Refused as err:
         print(f"refused, nothing changed: {err}", file=sys.stderr)
         return 2
-    if failed:
-        print("restore incomplete: " + ", ".join(failed), file=sys.stderr)
+    except CaptureFailed as err:
+        print(f"capture failed: {err}", file=sys.stderr)
         return 1
-    _say("\n".join(_summary_lines(args.out, args.mac)))
+    if outcome.failed_restores:
+        print("restore incomplete: " + ", ".join(outcome.failed_restores), file=sys.stderr)
+    for problem in outcome.problems:
+        print(f"capture failed: {problem}", file=sys.stderr)
+    if outcome.failed_restores or outcome.problems:
+        return 1
+    _say("\n".join(_summary_lines(out, args.mac)))
     return 0
 
 

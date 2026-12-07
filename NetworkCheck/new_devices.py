@@ -13,6 +13,9 @@ sends one each time it joins, with the `client_capture` command to name its
 cloud server. Random (private) MACs are recorded with no push and no probe.
 The rules are in `new_device_policy.py`.
 
+Each tick also appends one `online` or `offline` event per MAC that changed to
+the presence log (`presence.py`), from the same client list.
+
 The ledger and the push carry device names; the cron log carries MACs only.
 """
 
@@ -32,6 +35,7 @@ from typing import Any, Callable, Optional
 from lib.notifications import Notifier
 from NetworkCheck.gatekeeper_policy import canonical_mac, decode_name
 from NetworkCheck.new_device_policy import Seen, Sighting, decide, is_random_mac
+from NetworkCheck.presence import PresenceEvent, diff_presence, present
 
 ALERT_TITLE = "New device"
 GUEST_INTERFACE = "guest"
@@ -144,15 +148,21 @@ def probe_device(ip: str) -> dict[str, Any]:
     }
 
 
+def _stamp(now: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now))
+
+
 def load_seen(path: str) -> Optional[Seen]:
     """None when there is no usable state: the next tick is a baseline."""
     try:
         with open(path) as fh:
             raw = json.load(fh)
+        online = raw.get("online")
         return Seen(
             dict(raw["first_seen"]),
             list(raw.get("watch_online", [])),
             dict(raw.get("watch_alerted", {})),
+            None if online is None else dict(online),
         )
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError):
         return None
@@ -175,6 +185,7 @@ class NewDeviceTracker:
         self,
         state_file: str,
         ledger_file: str,
+        presence_file: str,
         watch_macs: list[str],
         labels: dict[str, str],
         notifier: Notifier,
@@ -186,6 +197,7 @@ class NewDeviceTracker:
         """Raises ValueError on a malformed MAC in `watch_macs` or `labels`."""
         self.state_file = state_file
         self.ledger_file = ledger_file
+        self.presence_file = presence_file
         self.watch = frozenset(canonical_mac(m) for m in watch_macs)
         self.labels = {canonical_mac(m): label for m, label in labels.items()}
         self.notifier = notifier
@@ -198,6 +210,9 @@ class NewDeviceTracker:
         now = time.time() if now is None else now
         seen = load_seen(self.state_file)
         decision = decide(clients, seen, frozenset(self.labels), self.watch, now, WATCH_COOLDOWN_S)
+        online = present(clients)
+        self._log_presence(diff_presence(None if seen is None else seen.online, online), now)
+        decision.seen.online = online
         alerting = {s.mac for s in decision.alerts}
         deadline = self.clock() + TICK_BUDGET_S
         records: list[dict[str, Any]] = []
@@ -218,10 +233,20 @@ class NewDeviceTracker:
         with open(self.ledger_file, "a") as fh:
             fh.write(json.dumps(record) + "\n")
 
+    def _log_presence(self, events: list[PresenceEvent], now: float) -> None:
+        if not events:
+            return
+        ts = _stamp(now)
+        with open(self.presence_file, "a") as fh:
+            for e in events:
+                row = {"ts": ts, "mac": e.mac, "event": e.event, "ip": e.ip}
+                fh.write(json.dumps({**row, "interface": e.interface}) + "\n")
+        self.logger.info("Presence: %d event(s)", len(events))
+
     def _record(self, s: Sighting, now: float) -> dict[str, Any]:
         c = s.client
         record: dict[str, Any] = {
-            "seen_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)),
+            "seen_at": _stamp(now),
             "reason": s.reason,
             "mac": s.mac,
             "random_mac": is_random_mac(s.mac),
