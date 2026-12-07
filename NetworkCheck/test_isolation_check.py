@@ -134,14 +134,13 @@ def lan_clients() -> list[dict[str, Any]]:
     return [client(m, f"192.0.2.{i}", "iot") for i, m in enumerate((A, B, C, D), start=1)]
 
 
-def test_one_tick_pushes_each_mismatch_once_at_its_priority(tmp_path: Path) -> None:
+def test_only_isolation_lost_is_pushed_once_at_p1(tmp_path: Path) -> None:
     n = FakeNotifier()
     for i in range(4):
         check = make_check(tmp_path, n, silent={"192.0.2.2"}, isolated=["ac:de:48:00:00:01"])
         check.check(lan_clients(), NOW + i * TICK)
     assert [(p, msg.splitlines()[0]) for msg, _, p in n.sent] == [
         (1, f"Isolation lost: {A} · 192.0.2.1 · iot"),
-        (-1, f"Probably isolated: {B} · 192.0.2.2 · iot"),
     ]
     saved = json.loads((tmp_path / "isolation.json").read_text())
     assert saved[A]["verdict"] == ISOLATION_LOST

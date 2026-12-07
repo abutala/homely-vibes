@@ -499,12 +499,16 @@ While the gatekeeper is enabled, each tick that read the Deco cleanly pings ever
 (not on guest, which is isolated by design), from the same client list: no second login. A
 client that drops ping but answers ARP counts as answering: after a failed ping the check waits
 6 s for the kernel's ARP probe, then reads `ip neigh`, and only `REACHABLE` is an answer. So a
-silent client costs about 7 s; up to 32 are probed at once. It pushes, once per change:
+silent client costs about 7 s; up to 32 are probed at once. Once per change:
 
-| Mismatch | Push |
+| Mismatch | Action |
 |---|---|
-| A listed MAC answers: isolation lost | P1 |
-| An unlisted MAC is silent: probably isolated, not in `isolated_macs` | P-1 |
+| A listed MAC answers: isolation lost | P1 push |
+| An unlisted MAC is silent: probably isolated, not in `isolated_macs` | log line only |
+
+Only an answer is proof. On the prod host many open Wi-Fi devices (smart speakers, cameras)
+missed both ping and the ARP probe while in power save, so a silent reading is a hint: grep
+the gatekeeper log for `unlisted_isolated` when building or checking the list.
 
 A reading counts after 3 ticks in a row, both to set a mismatch and to clear it, so a device
 that misses one ping does not push, and one that flaps does not push again on each silent run. A tick
