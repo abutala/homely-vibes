@@ -484,6 +484,9 @@ class IotGatekeeperConfig:
     # More strangers than this in one tick blocks none of them and alerts:
     # a mass block is far more likely a bad allowlist than an invasion.
     max_blocks_per_tick: int
+    # More strangers than the cap refuse the tick only when they are also more
+    # than this share of the live wireless clients: a broken allowlist, not intruders.
+    max_unknown_share: float
     state_file: str
 
 

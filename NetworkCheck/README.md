@@ -245,7 +245,11 @@ of them than `max_blocks_per_tick` gets one summary push instead. It blocks
 - the allowlist is empty, or an enforced network shows no clients;
 - `enforce_interfaces` is empty (to stop blocking, set `enabled: false`), or an
   interface name is unknown, or is both enforced and shadowed;
-- more unknown devices appear than `max_blocks_per_tick`;
+- more unknown devices appear than `max_blocks_per_tick` AND they are more than
+  `max_unknown_share` of the live wireless clients on the enforced networks (a
+  broken allowlist). Fewer than that share: it blocks the first
+  `max_blocks_per_tick` (by MAC) and the rest on later ticks, so spoofing a few
+  MACs cannot trip the cap;
 - the Deco cannot be read (alert after 3 ticks in a row);
 - the login fails (and pauses for an hour, so it cannot lock the account).
 
@@ -255,6 +259,12 @@ is not enforced is reported, not blocked: the Deco blocklist is mesh-wide.
 The block takes the device off the Wi-Fi. A blocked device stays blocked on every
 later join until you unblock it, on every SSID: a visitor blocked on main cannot
 join guest either until it is unblocked.
+
+**Undo from the phone:** unblock the device in the Deco app (Blocked clients). The
+job records every MAC it blocks; one that leaves the blocklist without the job
+unblocking it was unblocked by hand, so the job stops blocking it and pushes once
+with the `allowed_macs` line to add. It stays allowed until then (`released` in
+the state file); the CLI `unblock` does the same.
 
 ### Setup
 
@@ -268,7 +278,7 @@ uv run python -m NetworkCheck.iot_gatekeeper snapshot --interface iot 2>&1 | tee
 # 3. Watch what it would block, then set enabled: true.
 uv run python -m NetworkCheck.iot_gatekeeper check --dry-run
 
-# Undo a wrong block, then add the MAC to allowed_macs.
+# Undo a wrong block (or unblock it in the Deco app); it stays allowed.
 uv run python -m NetworkCheck.iot_gatekeeper unblock AA-BB-CC-DD-EE-FF
 ```
 
@@ -287,8 +297,9 @@ network_check:
 | `allowed_macs` | `[]` | Quoted MACs, any separator or case. One malformed entry blocks nothing and alerts |
 | `enforce_interfaces` | `["iot"]` | Deco interfaces (`main`, `guest`, `iot`) whose strangers are blocked |
 | `shadow_interfaces` | `[]` | Interfaces whose strangers are only pushed. Shadow a network before you enforce it |
-| `max_blocks_per_tick` | `3` | More unknown devices than this in one tick blocks none of them |
-| `state_file` | `iot_gatekeeper_state.json` | Failure count, login pause, alert dedupe; under `logging_dir` |
+| `max_blocks_per_tick` | `3` | Most blocks in one tick |
+| `max_unknown_share` | `0.25` | Over the cap AND over this share of live wireless clients: block nothing and alert |
+| `state_file` | `iot_gatekeeper_state.json` | Failure count, login pause, alert dedupe, MACs it blocked and MACs unblocked by hand; under `logging_dir` |
 
 The Deco login is `uplink_watchdog`'s (`deco_host`, `deco_username`,
 `deco_password`).
@@ -533,8 +544,8 @@ carry MAC, IP and SSID only.
   clients, an empty `enforce_interfaces`, an unknown or overlapping interface
   name, a malformed `allowed_macs`);
   the Deco unreadable for 3 ticks; a block the router refused. At most once a day each.
-- **P0** — a device blocked, with the undo command. Also, at most once a day
-  each: a MAC skipped because it is also on another network; a stranger on a
+- **P0** — a device blocked, with the undo; a device unblocked by hand in the
+  Deco app (once). Also, at most once a day each: a MAC skipped because it is also on another network; a stranger on a
   shadow network; a failed login.
 
 Every device gets its own push, never a list: the device's self-reported name
