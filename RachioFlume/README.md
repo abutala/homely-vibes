@@ -294,10 +294,11 @@ kill <process_id>
    - Rendering lives in `report_format.py`: `problems()`, `format_html()` for email (auto-detected by `lib.Mailer`), `format_text()` for the log
 
 6. **EcowittClient** (`ecowitt_client.py`)
-   - Reads soil probes (WH51, WH51L) from an Ecowitt gateway's local `GET /get_livedata_info`; no key
-   - On only when `rachio_flume.soil_gateway_host` is set; the collector saves one `soil_readings` row per channel per poll
+   - Reads soil probes (WH51, WH51L) from the Ecowitt cloud API (`/api/v3/device/real_time`), not the LAN, so the gateway can be isolated in the Deco app
+   - On only when `rachio_flume.soil_gateway_mac` is set; needs `ecowitt_application_key` and `ecowitt_api_key` (ecowitt.net User Profile) in `local.yaml`
+   - The collector saves one `soil_readings` row per channel per poll, stamped with the gateway's upload time, so a gateway that stops uploading adds no new rows and the weekly report flags it
    - The weekly report adds a soil line per channel ever seen (now, low–high for the period) and lists a probe silent for over a day as a problem, however long it has been silent. A configured gateway with no readings at all is a problem too. Report only: nothing here changes a schedule
-   - Name each channel in `rachio_flume.soil_channel_names` (for example `{1: "Bed 4in", 2: "Bed 12in"}`). Names set in the Ecowitt cloud app never reach the gateway's local API (seen 2026-11-29). A channel left out shows the gateway's name if it has one, else `Soil CH<n>`
+   - Name each channel in `rachio_flume.soil_channel_names` (for example `{1: "Bed 4in", 2: "Bed 12in"}`). The cloud API returns no channel names, so a channel left out shows `Soil CH<n>`
 
 7. **AlertEngine** (`alert_engine.py`) + **AlertRule** (`alert_rules.py`)
    - Runs at the end of each collector cycle

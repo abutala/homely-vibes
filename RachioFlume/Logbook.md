@@ -257,3 +257,11 @@ under `ch_soil` as strings: `{"channel": "1", "name": "", "battery": "2", "humid
 2026-11-29 both channels were named in the app and `get_livedata_info` still returned `""`. So
 the report labels channels from `rachio_flume.soil_channel_names`, then `name`, then `Soil CH<n>`. The report ignores `battery`: its scale is not confirmed. A probe with a dead
 battery shows as silence instead, flagged after a day.
+
+## 2026-12-12 — soil moves from the gateway's LAN API to the Ecowitt cloud API
+
+DHCP moved the GW1100 from .79 to .55 and the collector read nothing for two hours. Reading
+`api.ecowitt.net/api/v3/device/real_time` by MAC removes the IP from config and lets the gateway
+be isolated from the LAN. The cloud matched the LAN API (70% and 40%) on the switch. Each reading
+is stamped with its upload time, not the poll time: a gateway that stops uploading repeats one
+moment, the store keeps one row per moment, and the weekly report's "silent probe" check fires.

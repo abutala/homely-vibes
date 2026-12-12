@@ -131,7 +131,7 @@ class WaterTrackingCollector:
         if self.soil_client is None:
             return
         try:
-            readings = self.soil_client.soil_readings(datetime.now())
+            readings = self.soil_client.soil_readings()
             self.db.save_soil_readings(readings)
             self.logger.info(f"Saved {len(readings)} soil readings from Ecowitt")
         except Exception as e:
