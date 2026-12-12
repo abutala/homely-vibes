@@ -166,8 +166,8 @@ class TestInterfaces:
     @pytest.mark.parametrize(
         "enforce,shadow",
         [
-            ({"iot", "aerosol"}, set()),
-            ({"iot"}, {"aerosol"}),
+            ({"iot", "nosuchnet"}, set()),
+            ({"iot"}, {"nosuchnet"}),
             ({"iot", "main"}, {"main"}),
             (set(), set()),
         ],
