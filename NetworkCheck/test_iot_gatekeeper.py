@@ -66,11 +66,17 @@ class FakeDeco:
 
 
 def make(
-    tmp_path: Path, deco: FakeDeco, allowed: Optional[list[Any]] = None
+    tmp_path: Path,
+    deco: FakeDeco,
+    allowed: Optional[list[Any]] = None,
+    enforce: Optional[list[str]] = None,
+    shadow: Optional[list[str]] = None,
 ) -> tuple[IotGatekeeper, FakeNotifier]:
     cfg = IotGatekeeperConfig(
         enabled=True,
         allowed_macs=[KNOWN] if allowed is None else allowed,
+        enforce_interfaces=["iot"] if enforce is None else enforce,
+        shadow_interfaces=shadow or [],
         max_blocks_per_tick=3,
         state_file="state.json",
     )
@@ -271,6 +277,18 @@ def test_snapshot_lists_only_the_iot_network_as_quoted_macs(tmp_path: Path) -> N
     assert len(lines) == 2
 
 
+def test_snapshot_of_the_main_network_skips_wired_clients(tmp_path: Path) -> None:
+    rows = [
+        iot(KNOWN),
+        iot(STRANGER, interface="main"),
+        iot("CC-CC-CC-CC-CC-03", interface="main", connection_type="wired"),
+    ]
+    gk, _ = make(tmp_path, FakeDeco(rows))
+    lines = gk.snapshot("main")
+    assert lines[0].startswith("# 1 client(s) on the main network")
+    assert lines[1].startswith(f'- "{STRANGER}"')
+
+
 def test_unblock_canonicalizes_the_mac(tmp_path: Path) -> None:
     deco = FakeDeco([])
     gk, _ = make(tmp_path, deco)
@@ -302,3 +320,30 @@ def test_a_config_notice_pushes_once_a_day_and_persists(tmp_path: Path) -> None:
     again, notifier2 = make(tmp_path, FakeDeco([iot(KNOWN)]))
     again.config_notice("new_devices", "bad MAC", NOW + 120)
     assert notifier2.sent == []
+
+
+def test_a_shadow_stranger_is_pushed_once_a_day_and_never_blocked(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER, interface="main")])
+    gk, notifier = make(tmp_path, deco, shadow=["main"])
+    assert gk.check_once(NOW) == []
+    gk.check_once(NOW + 300)
+    assert deco.block_calls == []
+    assert len(notifier.sent) == 1
+    message, _, priority = notifier.sent[0]
+    assert STRANGER in message and "Would block on the main Wi-Fi" in message and priority == 0
+
+
+def test_more_shadow_strangers_than_the_cap_push_one_summary(tmp_path: Path) -> None:
+    shadows = [iot(f"DD-DD-DD-DD-DD-{i:02X}", interface="main") for i in range(4)]
+    gk, notifier = make(tmp_path, FakeDeco([iot(KNOWN), *shadows]), shadow=["main"])
+    gk.check_once(NOW)
+    assert len(notifier.sent) == 1
+    assert "4 unknown devices on shadow networks" in notifier.sent[0][0]
+    assert "Secret Phone" not in notifier.sent[0][0]
+
+
+def test_the_block_push_names_the_network(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER, interface="main")])
+    gk, notifier = make(tmp_path, deco, enforce=["iot", "main"])
+    assert gk.check_once(NOW) == [STRANGER]
+    assert "Blocked on the main Wi-Fi." in notifier.sent[0][0]

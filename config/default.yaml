@@ -121,14 +121,17 @@ network_check:
     modem_password: ""       # set in local.yaml
     state_file: "uplink_watchdog_state.json"
 
-  # Block any device on the Deco's IoT network whose MAC is not listed. The main
-  # and guest networks are never touched. Uses uplink_watchdog's Deco login.
+  # Block any device whose MAC is not listed on the networks in
+  # enforce_interfaces; only push about strangers on shadow_interfaces. Networks
+  # in neither list are never touched. Uses uplink_watchdog's Deco login.
   # Build the list with `uv run python -m NetworkCheck.iot_gatekeeper snapshot`,
   # prune it, and put it in local.yaml (household MACs never enter the repo).
   # Quote every MAC: YAML reads some unquoted MACs as numbers.
   iot_gatekeeper:
     enabled: false
     allowed_macs: []       # set in local.yaml; an empty list blocks nothing
+    enforce_interfaces: ["iot"]  # Deco interface values: main, guest, iot
+    shadow_interfaces: []        # report-only, e.g. ["main"] before enforcing it
     max_blocks_per_tick: 3
     state_file: "iot_gatekeeper_state.json"
   new_devices:

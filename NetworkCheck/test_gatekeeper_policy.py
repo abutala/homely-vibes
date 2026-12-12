@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from NetworkCheck.gatekeeper_policy import canonical_allowlist, canonical_mac, plan_blocks
+from NetworkCheck.gatekeeper_policy import Plan, canonical_allowlist, canonical_mac, plan_blocks
 
 KNOWN = "AA-AA-AA-AA-AA-01"
 STRANGER = "BB-BB-BB-BB-BB-02"
@@ -89,7 +89,7 @@ class TestPlan:
 
     def test_an_empty_iot_network_blocks_nothing(self) -> None:
         result = plan([client(STRANGER, "main")])
-        assert result.refusal is not None and "no clients on the IoT network" in result.refusal
+        assert result.refusal is not None and "no clients on the iot network" in result.refusal
 
     def test_more_strangers_than_the_cap_blocks_none(self) -> None:
         strangers = [client(f"BB-BB-BB-BB-BB-{i:02X}") for i in range(4)]
@@ -104,3 +104,76 @@ class TestPlan:
 
     def test_a_client_without_a_mac_is_ignored(self) -> None:
         assert plan([client(KNOWN), {"interface": "iot"}]).to_block == []
+
+
+def plan_on(
+    clients: list[dict[str, Any]],
+    enforce: frozenset[str] = frozenset({"iot"}),
+    shadow: frozenset[str] = frozenset(),
+    cap: int = 3,
+) -> Plan:
+    return plan_blocks(clients, frozenset({KNOWN}), frozenset(), cap, enforce, shadow)
+
+
+class TestInterfaces:
+    def test_a_stranger_on_a_shadow_network_is_reported_not_blocked(self) -> None:
+        result = plan_on([client(KNOWN), client(STRANGER, "main")], shadow=frozenset({"main"}))
+        assert result.to_block == []
+        assert [c["mac"] for c in result.shadow] == [STRANGER]
+
+    def test_an_enforced_main_network_blocks_its_strangers(self) -> None:
+        clients = [client(KNOWN), client(STRANGER, "main")]
+        result = plan_on(clients, enforce=frozenset({"iot", "main"}))
+        assert [c["mac"] for c in result.to_block] == [STRANGER]
+
+    def test_a_mac_on_iot_and_a_shadow_network_is_shared_not_blocked(self) -> None:
+        """The block is mesh-wide: it would cut the shadow network too."""
+        clients = [client(KNOWN), client(STRANGER), client(STRANGER, "main")]
+        result = plan_on(clients, shadow=frozenset({"main"}))
+        assert result.to_block == []
+        assert [c["mac"] for c in result.shared] == [STRANGER]
+        assert result.shadow == []
+
+    def test_a_mac_on_two_enforced_networks_is_blocked_once(self) -> None:
+        clients = [client(KNOWN), client(STRANGER), client(STRANGER, "main")]
+        result = plan_on(clients, enforce=frozenset({"iot", "main"}))
+        assert [c["mac"] for c in result.to_block] == [STRANGER]
+
+    def test_a_mac_also_wired_on_an_enforced_network_is_shared(self) -> None:
+        clients = [
+            client(KNOWN),
+            client(STRANGER),
+            client(STRANGER, "main", connection_type="wired"),
+        ]
+        result = plan_on(clients, enforce=frozenset({"iot", "main"}))
+        assert result.to_block == []
+        assert [c["mac"] for c in result.shared] == [STRANGER]
+
+    def test_the_guest_network_is_never_touched_by_default(self) -> None:
+        result = plan_on([client(KNOWN), client(STRANGER, "guest")], shadow=frozenset({"main"}))
+        assert result.to_block == [] and result.shadow == []
+
+    def test_shadow_strangers_do_not_count_toward_the_cap(self) -> None:
+        shadows = [client(f"DD-DD-DD-DD-DD-{i:02X}", "main") for i in range(5)]
+        result = plan_on([client(KNOWN), client(STRANGER), *shadows], shadow=frozenset({"main"}))
+        assert [c["mac"] for c in result.to_block] == [STRANGER]
+        assert len(result.shadow) == 5
+
+    def test_an_empty_enforced_network_blocks_nothing(self) -> None:
+        result = plan_on([client(KNOWN)], enforce=frozenset({"iot", "main"}))
+        assert result.refusal is not None and "no clients on the main network" in result.refusal
+
+    @pytest.mark.parametrize(
+        "enforce,shadow",
+        [
+            ({"iot", "aerosol"}, set()),
+            ({"iot"}, {"aerosol"}),
+            ({"iot", "main"}, {"main"}),
+            (set(), set()),
+        ],
+    )
+    def test_a_bad_interface_config_blocks_nothing(
+        self, enforce: set[str], shadow: set[str]
+    ) -> None:
+        result = plan_on([client(KNOWN), client(STRANGER)], frozenset(enforce), frozenset(shadow))
+        assert result.to_block == [] and result.refusal is not None
