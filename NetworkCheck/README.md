@@ -243,7 +243,8 @@ of them than `max_blocks_per_tick` gets one summary push instead. It blocks
 **nothing** that tick, and alerts, when:
 
 - the allowlist is empty, or an enforced network shows no clients;
-- an interface name is unknown, or is both enforced and shadowed;
+- `enforce_interfaces` is empty (to stop blocking, set `enabled: false`), or an
+  interface name is unknown, or is both enforced and shadowed;
 - more unknown devices appear than `max_blocks_per_tick`;
 - the Deco cannot be read (alert after 3 ticks in a row);
 - the login fails (and pauses for an hour, so it cannot lock the account).
@@ -529,7 +530,8 @@ carry MAC, IP and SSID only.
 ### Alert priorities
 
 - **P1** — blocked nothing because of a refusal (cap, an enforced network with no
-  clients, an unknown or overlapping interface name, a malformed `allowed_macs`);
+  clients, an empty `enforce_interfaces`, an unknown or overlapping interface
+  name, a malformed `allowed_macs`);
   the Deco unreadable for 3 ticks; a block the router refused. At most once a day each.
 - **P0** — a device blocked, with the undo command. Also, at most once a day
   each: a MAC skipped because it is also on another network; a stranger on a
