@@ -133,6 +133,7 @@ network_check:
     enforce_interfaces: ["iot"]  # Deco interface values: main, guest, iot
     shadow_interfaces: []        # report-only, e.g. ["main"] before enforcing it
     max_blocks_per_tick: 3
+    max_unknown_share: 0.25    # over the cap AND over this share of clients: block nothing
     state_file: "iot_gatekeeper_state.json"
   new_devices:
     enabled: false         # needs iot_gatekeeper enabled: it reads the same client list

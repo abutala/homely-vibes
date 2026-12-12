@@ -102,11 +102,18 @@ def plan_blocks(
     max_blocks: int,
     enforce: frozenset[str] = frozenset({IOT_INTERFACE}),
     shadow: frozenset[str] = frozenset(),
+    max_unknown_share: float = 0.0,
 ) -> Plan:
     """Decide this tick's blocks from one client list and one blocklist.
 
     `enforce` networks get their strangers blocked; `shadow` networks only get
     them reported. Every other network is never touched.
+
+    More strangers than `max_blocks` refuses the whole tick only when they are
+    also more than `max_unknown_share` of the live wireless clients on the
+    enforced networks: that looks like a broken allowlist. Fewer looks like
+    intruders (perhaps spoofing several MACs to trip the cap), so the first
+    `max_blocks` are blocked and the rest wait for the next tick.
     """
     if not allowed:
         return Plan(refusal="the allowlist is empty")
@@ -149,14 +156,18 @@ def plan_blocks(
     )
     strangers = [c for c in unknown if canonical_mac(c["mac"]) not in elsewhere]
 
-    if len(strangers) > max_blocks:
+    live = sum(1 for c in clients if c.get("interface") in enforce and _is_live_wireless(c))
+    if len(strangers) > max_blocks and len(strangers) > max_unknown_share * live:
         return Plan(
             strangers=strangers,
             shared=shared,
             shadow=shadowed,
             refusal=f"{len(strangers)} unknown devices is more than the cap of {max_blocks}",
         )
-    return Plan(to_block=strangers, strangers=strangers, shared=shared, shadow=shadowed)
+    strangers.sort(key=lambda c: canonical_mac(c["mac"]))
+    return Plan(
+        to_block=strangers[:max_blocks], strangers=strangers, shared=shared, shadow=shadowed
+    )
 
 
 def decode_name(raw: object) -> str:

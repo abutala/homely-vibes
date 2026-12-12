@@ -85,6 +85,12 @@ class GatekeeperState:
     auth_paused_until: Optional[float] = None
     # Notice key -> when it was last sent. One notice per key per day.
     notices: dict[str, float] = field(default_factory=dict)
+    # MAC -> when this job blocked it. A MAC that leaves the Deco blocklist
+    # without this job unblocking it was unblocked by hand in the Deco app.
+    blocked_by_us: dict[str, float] = field(default_factory=dict)
+    # MAC -> when it was unblocked by hand. Treated as allowed until it is in
+    # allowed_macs, so the Deco app is the undo for a wrong block.
+    released: dict[str, float] = field(default_factory=dict)
 
 
 def load_state(path: str) -> GatekeeperState:
@@ -175,6 +181,8 @@ class IotGatekeeper:
         try:
             clients = self.deco.list_clients()
             blocked = frozenset(canonical_mac(e["mac"]) for e in self.deco.list_blocked())
+            self._note_releases(blocked, allowed, now, dry_run)
+            allowed = allowed | frozenset(self.state.released)
             # Inside the guard: a client row with an unparsable MAC must count
             # as a failed read and alert, not crash every tick in silence.
             plan = plan_blocks(
@@ -184,6 +192,7 @@ class IotGatekeeper:
                 self.cfg.max_blocks_per_tick,
                 frozenset(self.cfg.enforce_interfaces),
                 frozenset(self.cfg.shadow_interfaces),
+                self.cfg.max_unknown_share,
             )
         except DecoAuthError as err:
             self.state.auth_paused_until = now + AUTH_PAUSE_S
@@ -257,14 +266,33 @@ class IotGatekeeper:
                 )
                 break
             self.logger.info("Blocked %s", describe(client))
+            self.state.blocked_by_us[mac] = now
             self._send(
                 f"{push_label(client)}\n\nBlocked on the {client.get('interface')} Wi-Fi.\n"
-                f"Undo: iot_gatekeeper unblock {mac}\n"
-                "then add it to allowed_macs.",
+                "Undo: unblock it in the Deco app\n"
+                "(Blocked clients). It then stays allowed.",
                 0,
             )
             done.append(mac)
         return done
+
+    def _note_releases(
+        self, blocked: frozenset[str], allowed: frozenset[str], now: float, dry_run: bool
+    ) -> None:
+        """Honour an unblock done by hand in the Deco app: stop blocking that MAC
+        and push once. Drop a released MAC once it is in allowed_macs."""
+        for mac in [m for m in self.state.blocked_by_us if m not in blocked]:
+            del self.state.blocked_by_us[mac]
+            self.state.released[mac] = now
+            self.logger.info("Unblocked by hand in the Deco app: %s", mac)
+            if not dry_run:
+                self._send(
+                    f"{mac}\n\nUnblocked in the Deco app. It stays allowed.\n"
+                    f'To keep it allowed for good, add to allowed_macs:\n- "{mac}"',
+                    0,
+                )
+        for mac in [m for m in self.state.released if m in allowed]:
+            del self.state.released[mac]
 
     def _report_shadow(self, plan: Plan, now: float, dry_run: bool) -> None:
         """Push each shadow stranger once a day; past the cap, one summary instead,
@@ -349,8 +377,12 @@ class IotGatekeeper:
         return lines
 
     def unblock(self, raw_mac: str) -> str:
+        """Unblock and keep it allowed until it is in allowed_macs."""
         mac = canonical_mac(raw_mac)
         self.deco.unblock([mac])
+        self.state.blocked_by_us.pop(mac, None)
+        self.state.released[mac] = time.time()
+        save_state(self.state_file, self.state)
         return mac
 
 

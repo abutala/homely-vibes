@@ -184,3 +184,24 @@ class TestInterfaces:
     ) -> None:
         result = plan_on([client(KNOWN), client(STRANGER)], frozenset(enforce), frozenset(shadow))
         assert result.to_block == [] and result.refusal is not None
+
+
+class TestCapShare:
+    def test_a_few_strangers_among_many_known_block_up_to_the_cap(self) -> None:
+        """4 spoofed MACs must not stop the gatekeeper: block 3 now, the rest next tick."""
+        known = [client(f"AA-AA-AA-AA-00-{i:02X}") for i in range(20)]
+        strangers = [client(f"BB-BB-BB-BB-BB-{i:02X}") for i in range(4)]
+        allowed = frozenset(c["mac"] for c in known)
+        result = plan_blocks([*known, *strangers], allowed, frozenset(), 3, max_unknown_share=0.25)
+        assert result.refusal is None
+        assert [c["mac"] for c in result.to_block] == [c["mac"] for c in strangers[:3]]
+        assert len(result.strangers) == 4
+
+    def test_strangers_that_are_a_large_share_still_refuse(self) -> None:
+        """Most of the network unknown is a broken allowlist, not intruders."""
+        known = [client(f"AA-AA-AA-AA-00-{i:02X}") for i in range(4)]
+        strangers = [client(f"BB-BB-BB-BB-BB-{i:02X}") for i in range(4)]
+        allowed = frozenset(c["mac"] for c in known)
+        result = plan_blocks([*known, *strangers], allowed, frozenset(), 3, max_unknown_share=0.25)
+        assert result.to_block == [] and result.refusal is not None
+        assert "cap of 3" in result.refusal

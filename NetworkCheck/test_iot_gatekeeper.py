@@ -78,6 +78,7 @@ def make(
         enforce_interfaces=["iot"] if enforce is None else enforce,
         shadow_interfaces=shadow or [],
         max_blocks_per_tick=3,
+        max_unknown_share=0.25,
         state_file="state.json",
     )
     notifier = FakeNotifier()
@@ -347,3 +348,41 @@ def test_the_block_push_names_the_network(tmp_path: Path) -> None:
     gk, notifier = make(tmp_path, deco, enforce=["iot", "main"])
     assert gk.check_once(NOW) == [STRANGER]
     assert "Blocked on the main Wi-Fi." in notifier.sent[0][0]
+
+
+def test_an_unblock_in_the_deco_app_is_honoured_and_pushed(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
+    gk, notifier = make(tmp_path, deco)
+    assert gk.check_once(NOW) == [STRANGER]
+    deco.blocked = []  # Amit unblocks it in the Deco app
+    gk2, notifier2 = make(tmp_path, deco)  # next cron tick, state from disk
+    assert gk2.check_once(NOW + 300) == []
+    assert len(deco.block_calls) == 1
+    assert len(notifier2.sent) == 1
+    message, _, priority = notifier2.sent[0]
+    assert STRANGER in message and "Deco app" in message and "allowed_macs" in message
+    assert priority == 0
+    gk3, notifier3 = make(tmp_path, deco)
+    assert gk3.check_once(NOW + 600) == [] and notifier3.sent == []
+
+
+def test_a_mac_added_to_the_allowlist_leaves_the_released_list(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
+    gk, _ = make(tmp_path, deco)
+    gk.check_once(NOW)
+    deco.blocked = []
+    make(tmp_path, deco)[0].check_once(NOW + 300)
+    gk3, _ = make(tmp_path, deco, allowed=[KNOWN, STRANGER])
+    gk3.check_once(NOW + 600)
+    assert gk3.state.released == {}
+
+
+def test_a_cli_unblock_is_not_reblocked(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
+    gk, _ = make(tmp_path, deco)
+    gk.check_once(NOW)
+    make(tmp_path, deco)[0].unblock(STRANGER)
+    deco.blocked = []
+    gk3, notifier3 = make(tmp_path, deco)
+    assert gk3.check_once(NOW + 300) == []
+    assert notifier3.sent == []  # the CLI already said it; no app-unblock push
