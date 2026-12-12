@@ -49,8 +49,8 @@ class Plan:
 
     to_block: list[dict[str, Any]] = field(default_factory=list)
     strangers: list[dict[str, Any]] = field(default_factory=list)
-    # Unknown on an enforced network but also on a network that is not
-    # enforced, or wired. The blocklist is mesh-wide by MAC, so a block would
+    # Unknown on an enforced (or shadow) network but also on a network that is
+    # not enforced (or not guarded), or wired. The blocklist is mesh-wide by MAC, so a block would
     # also cut it there.
     shared: list[dict[str, Any]] = field(default_factory=list)
     # Unknown on a shadow network: would be blocked there, only reported.
@@ -127,17 +127,27 @@ def plan_blocks(
         if c.get("interface") not in enforce or c.get("connection_type") == "wired"
     }
     unknown = _unknown_on(clients, enforce, allowed, blocked)
-    shared = sorted(
-        (c for c in unknown if canonical_mac(c["mac"]) in elsewhere),
-        key=lambda c: canonical_mac(c["mac"]),
-    )
-    strangers = [c for c in unknown if canonical_mac(c["mac"]) not in elsewhere]
     seen = {canonical_mac(c["mac"]) for c in unknown}
-    shadowed = [
+    # A shadow stranger previews what enforcing its network would do: a MAC also
+    # on a network outside enforce and shadow, or wired, would be shared, not blocked.
+    guarded = enforce | shadow
+    outside = {
+        canonical_mac(c["mac"])
+        for c in clients
+        if c.get("interface") not in guarded or c.get("connection_type") == "wired"
+    }
+    shadow_unknown = [
         c
         for c in _unknown_on(clients, shadow, allowed, blocked)
         if canonical_mac(c["mac"]) not in seen
     ]
+    shadowed = [c for c in shadow_unknown if canonical_mac(c["mac"]) not in outside]
+    shared = sorted(
+        [c for c in unknown if canonical_mac(c["mac"]) in elsewhere]
+        + [c for c in shadow_unknown if canonical_mac(c["mac"]) in outside],
+        key=lambda c: canonical_mac(c["mac"]),
+    )
+    strangers = [c for c in unknown if canonical_mac(c["mac"]) not in elsewhere]
 
     if len(strangers) > max_blocks:
         return Plan(

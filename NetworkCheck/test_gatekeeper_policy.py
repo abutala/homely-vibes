@@ -149,6 +149,13 @@ class TestInterfaces:
         assert result.to_block == []
         assert [c["mac"] for c in result.shared] == [STRANGER]
 
+    def test_a_shadow_stranger_also_on_guest_previews_as_shared(self) -> None:
+        """Enforcing main would not block it (mesh-wide), so shadow must not say it would."""
+        clients = [client(KNOWN), client(STRANGER, "main"), client(STRANGER, "guest")]
+        result = plan_on(clients, shadow=frozenset({"main"}))
+        assert result.shadow == []
+        assert [c["mac"] for c in result.shared] == [STRANGER]
+
     def test_the_guest_network_is_never_touched_by_default(self) -> None:
         result = plan_on([client(KNOWN), client(STRANGER, "guest")], shadow=frozenset({"main"}))
         assert result.to_block == [] and result.shadow == []
