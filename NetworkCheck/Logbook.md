@@ -354,6 +354,8 @@ that file's mtime is the liveness check if you ever want one.
 Access Control with an Allow List (TP-Link FAQ 3833). It covers every SSID
 except the guest network, so it would also lock the main network, where devices
 change their MAC. Hence a job that blocks by MAC on the `iot` interface only.
+(2026-12-12: the networks are now config, `enforce_interfaces` and
+`shadow_interfaces`, so main can be shadowed, then enforced. See the README.)
 
 **The admin session is one-at-a-time, and eviction is silent.** Measured on an
 XE75 Pro, firmware 1.4.5: a second login with the same account evicts the

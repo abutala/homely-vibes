@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""IoT gatekeeper -- keep unknown devices off the Deco's IoT network.
+"""IoT gatekeeper -- keep unknown devices off the Deco's guarded networks.
 
 The IoT SSID's password is old and widely shared, and it cannot change: the IoT
 devices are too hard to re-provision. So the MAC is the credential. Every tick
-reads the client list and blocks any device on the IoT network whose MAC is not
-on the allowlist. The main and guest networks are never blocked. After a clean
+reads the client list and blocks any device on an enforced network
+(`enforce_interfaces`, by default IoT only) whose MAC is not on the allowlist.
+On a shadow network (`shadow_interfaces`) it only pushes what it would block, so
+a network can be watched before it is enforced. Other networks are never
+touched. After a clean
 read, the tick also re-applies the Deco client labels (`deco_names.py`) on every
 network: labels only, no access change.
 
-The Deco's own Allow List cannot do this: it covers every SSID except guest,
-and devices on the main network must be free to change their MAC.
+The Deco's own Allow List cannot do this: it covers every SSID except guest at
+once, with no shadow mode, so main could not be watched before it is enforced.
 
 Layout:
     gatekeeper_policy.py -- who to block; pure and testable
@@ -41,6 +44,7 @@ from NetworkCheck.isolation_check import IsolationCheck
 from NetworkCheck.new_devices import NewDeviceTracker
 from NetworkCheck.gatekeeper_policy import (
     IOT_INTERFACE,
+    KNOWN_INTERFACES,
     Plan,
     canonical_allowlist,
     canonical_mac,
@@ -173,7 +177,14 @@ class IotGatekeeper:
             blocked = frozenset(canonical_mac(e["mac"]) for e in self.deco.list_blocked())
             # Inside the guard: a client row with an unparsable MAC must count
             # as a failed read and alert, not crash every tick in silence.
-            plan = plan_blocks(clients, allowed, blocked, self.cfg.max_blocks_per_tick)
+            plan = plan_blocks(
+                clients,
+                allowed,
+                blocked,
+                self.cfg.max_blocks_per_tick,
+                frozenset(self.cfg.enforce_interfaces),
+                frozenset(self.cfg.shadow_interfaces),
+            )
         except DecoAuthError as err:
             self.state.auth_paused_until = now + AUTH_PAUSE_S
             self._notice("auth", f"Deco login failed; paused for an hour: {err}", 0, now, dry_run)
@@ -199,6 +210,7 @@ class IotGatekeeper:
 
     def _apply(self, plan: Plan, now: float, dry_run: bool) -> list[str]:
         """One push per device: a short message each, never a list to scan."""
+        self._report_shadow(plan, now, dry_run)
         for client in plan.shared:
             self._notice(
                 f"shared:{canonical_mac(client['mac'])}",
@@ -246,13 +258,39 @@ class IotGatekeeper:
                 break
             self.logger.info("Blocked %s", describe(client))
             self._send(
-                f"{push_label(client)}\n\nBlocked on the IoT Wi-Fi.\n"
+                f"{push_label(client)}\n\nBlocked on the {client.get('interface')} Wi-Fi.\n"
                 f"Undo: iot_gatekeeper unblock {mac}\n"
                 "then add it to allowed_macs.",
                 0,
             )
             done.append(mac)
         return done
+
+    def _report_shadow(self, plan: Plan, now: float, dry_run: bool) -> None:
+        """Push each shadow stranger once a day; past the cap, one summary instead,
+        since that many is more likely a stale allowlist than intruders."""
+        for client in plan.shadow:
+            self.logger.info("Shadow stranger %s on %s", describe(client), client.get("interface"))
+        if len(plan.shadow) > self.cfg.max_blocks_per_tick:
+            self._notice(
+                "shadow",
+                f"{len(plan.shadow)} unknown devices on shadow networks; is allowed_macs complete?",
+                0,
+                now,
+                dry_run,
+            )
+            return
+        for client in plan.shadow:
+            mac = canonical_mac(client["mac"])
+            self._notice(
+                f"shadow:{mac}",
+                f"Shadow: would block {describe(client)} on {client.get('interface')}",
+                0,
+                now,
+                dry_run,
+                push=f"{push_label(client)}\n\nWould block on the {client.get('interface')} Wi-Fi"
+                " (shadow mode).\nIf it is ours, add it to allowed_macs.",
+            )
 
     def _notice(
         self,
@@ -289,13 +327,20 @@ class IotGatekeeper:
             self.logger.error("Notifier raised: %s", err)
             return False
 
-    def snapshot(self) -> list[str]:
-        """The IoT network's clients as allowlist lines, for the operator to prune.
+    def snapshot(self, interface: str = IOT_INTERFACE) -> list[str]:
+        """One network's wireless clients as allowlist lines, for the operator to prune.
+        Wired clients are left out: the gatekeeper never blocks them.
 
         Interactive only: this prints device names, so never run it from cron.
         """
-        clients = [c for c in self.deco.list_clients() if c.get("interface") == IOT_INTERFACE]
-        lines = [f"# {len(clients)} client(s) on the IoT network. Delete what is not yours."]
+        clients = [
+            c
+            for c in self.deco.list_clients()
+            if c.get("interface") == interface and c.get("connection_type") != "wired"
+        ]
+        lines = [
+            f"# {len(clients)} client(s) on the {interface} network. Delete what is not yours."
+        ]
         for c in sorted(clients, key=lambda c: (str(c.get("client_type")), str(c.get("mac")))):
             lines.append(
                 f'- "{canonical_mac(c["mac"])}"  # {c.get("client_type", "?")}: '
@@ -326,7 +371,7 @@ def _run(args: argparse.Namespace, logger: logging.Logger) -> Optional[IotGateke
     deco = _deco()
     gatekeeper = _build(logger, deco)
     if args.command == "snapshot":
-        for line in gatekeeper.snapshot():
+        for line in gatekeeper.snapshot(args.interface):
             print(line)
     elif args.command == "unblock":
         print(f"Unblocked {gatekeeper.unblock(args.mac)}")
@@ -416,10 +461,16 @@ def _sync_labels(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Block unknown MACs on the Deco IoT network")
+    parser = argparse.ArgumentParser(description="Block unknown MACs on guarded Deco networks")
     parser.add_argument("command", choices=["check", "snapshot", "unblock"])
     parser.add_argument("mac", nargs="?", help="MAC address, for unblock")
     parser.add_argument("--dry-run", action="store_true", help="Decide and log, never block")
+    parser.add_argument(
+        "--interface",
+        default=IOT_INTERFACE,
+        choices=sorted(KNOWN_INTERFACES),
+        help="Network for snapshot",
+    )
     args = parser.parse_args()
     if args.command == "unblock" and not args.mac:
         parser.error("unblock needs a MAC")

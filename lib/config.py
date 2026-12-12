@@ -469,7 +469,7 @@ class UplinkWatchdogConfig:
 
 @dataclass
 class IotGatekeeperConfig:
-    """Block unknown MACs on the Deco's IoT network.
+    """Block unknown MACs on the Deco networks named in `enforce_interfaces`.
 
     Logs in with the uplink watchdog's Deco credential. The allowlist holds
     household MACs, so it lives only in the gitignored local.yaml.
@@ -477,6 +477,10 @@ class IotGatekeeperConfig:
 
     enabled: bool
     allowed_macs: list[str]
+    # Deco `interface` values ("main", "guest", "iot"). Strangers on an enforced
+    # network are blocked; on a shadow network they are only pushed.
+    enforce_interfaces: list[str]
+    shadow_interfaces: list[str]
     # More strangers than this in one tick blocks none of them and alerts:
     # a mass block is far more likely a bad allowlist than an invasion.
     max_blocks_per_tick: int
