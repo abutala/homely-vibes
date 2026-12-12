@@ -1,7 +1,7 @@
-"""Soil moisture from an Ecowitt gateway: parsed, stored each poll, summarized weekly.
+"""Soil moisture from the Ecowitt cloud API: parsed, stored each poll, summarized weekly.
 
-The payload is the shape a GW1100 returned on 2026-11-07 for two soil probes
-whose channels had no names yet.
+DATA is the shape `device/real_time` returned on 2026-12-12 (time and MAC replaced) for two soil probes
+(trimmed to the soil keys plus one other).
 """
 
 from datetime import datetime, timedelta
@@ -14,7 +14,7 @@ import requests
 from RachioFlume import report_format as rf
 from RachioFlume.collector import WaterTrackingCollector
 from RachioFlume.data_storage import WaterTrackingDB
-from RachioFlume.ecowitt_client import EcowittClient, SoilReading, parse_soil
+from RachioFlume.ecowitt_client import REAL_TIME_URL, EcowittClient, SoilReading, parse_soil
 from RachioFlume.flume_client import FlumeClient
 from RachioFlume.rachio_client import RachioClient
 from RachioFlume.reporter import (
@@ -26,13 +26,20 @@ from RachioFlume.reporter import (
 )
 
 NOW = datetime(2026, 11, 7, 18)
-PAYLOAD: dict[str, Any] = {
-    "common_list": [],
-    "wh25": [{"intemp": "75.9", "unit": "F", "inhumi": "45%"}],
-    "ch_soil": [
-        {"channel": "1", "name": "", "battery": "2", "humidity": "80%"},
-        {"channel": "2", "name": "Bed 12in", "battery": "2", "humidity": "73%"},
-    ],
+UPLOADED = 1762560000
+
+
+def _soil(pct: str, at: int = UPLOADED) -> dict[str, Any]:
+    return {
+        "soilmoisture": {"time": str(at), "unit": "%", "value": pct},
+        "ad": {"time": str(at), "unit": "", "value": "322"},
+    }
+
+
+DATA: dict[str, Any] = {
+    "indoor": {"humidity": {"time": str(UPLOADED), "unit": "%", "value": "58"}},
+    "soil_ch2": _soil("40"),
+    "soil_ch1": _soil("70"),
 }
 
 
@@ -50,38 +57,51 @@ class FakeResponse:
 
 
 class TestParse:
-    def test_reads_each_channel(self) -> None:
-        assert parse_soil(PAYLOAD, NOW) == [
-            SoilReading(channel=1, name="", moisture_pct=80.0, read_at=NOW),
-            SoilReading(channel=2, name="Bed 12in", moisture_pct=73.0, read_at=NOW),
+    def test_reads_each_channel_at_its_upload_time(self) -> None:
+        at = datetime.fromtimestamp(UPLOADED)
+        assert parse_soil(DATA) == [
+            SoilReading(channel=1, name="", moisture_pct=70.0, read_at=at),
+            SoilReading(channel=2, name="", moisture_pct=40.0, read_at=at),
         ]
 
     def test_no_soil_sensors_is_empty(self) -> None:
-        assert parse_soil({"common_list": []}, NOW) == []
+        assert parse_soil({"indoor": DATA["indoor"]}) == []
 
     def test_skips_a_channel_with_no_value(self) -> None:
-        payload = {"ch_soil": [{"channel": "1", "humidity": "--"}, PAYLOAD["ch_soil"][1]]}
-        assert [r.channel for r in parse_soil(payload, NOW)] == [2]
+        data = {"soil_ch1": {"soilmoisture": {"time": "1", "value": "--"}}, "soil_ch2": _soil("40")}
+        assert [r.channel for r in parse_soil(data)] == [2]
 
 
 class TestClient:
-    def test_calls_the_local_endpoint(self) -> None:
-        seen: list[str] = []
+    def test_calls_real_time_with_keys_and_colon_mac(self) -> None:
+        seen: list[tuple[str, dict[str, str]]] = []
 
-        def get(url: str, timeout: float) -> FakeResponse:
-            seen.append(url)
-            return FakeResponse(PAYLOAD)
+        def get(url: str, params: dict[str, str], timeout: float) -> FakeResponse:
+            seen.append((url, params))
+            return FakeResponse({"code": 0, "msg": "success", "data": DATA})
 
-        readings = EcowittClient("gateway.example.com", get=get).soil_readings(NOW)
-        assert seen == ["http://gateway.example.com/get_livedata_info"]
+        readings = EcowittClient("aa-bb-cc-dd-ee-ff", "app", "api", get=get).soil_readings()
+        url, params = seen[0]
+        assert url == REAL_TIME_URL
+        assert (params["mac"], params["application_key"], params["api_key"]) == (
+            "AA:BB:CC:DD:EE:FF",
+            "app",
+            "api",
+        )
         assert len(readings) == 2
 
     def test_http_error_raises(self) -> None:
         client = EcowittClient(
-            "gateway.example.com", get=lambda url, timeout: FakeResponse({}, 500)
+            "m", "a", "b", get=lambda url, params, timeout: FakeResponse({}, 500)
         )
         with pytest.raises(requests.HTTPError):
-            client.soil_readings(NOW)
+            client.soil_readings()
+
+    def test_api_error_code_raises(self) -> None:
+        bad = FakeResponse({"code": 40010, "msg": "Illegal Application_Key Parameter"})
+        client = EcowittClient("m", "a", "b", get=lambda url, params, timeout: bad)
+        with pytest.raises(RuntimeError, match="40010"):
+            client.soil_readings()
 
 
 def _reading(channel: int, pct: float, hours_ago: float, name: str = "") -> SoilReading:
@@ -141,13 +161,13 @@ class TestStorage:
         )
         assert db.get_last_soil_readings(NOW) == [_reading(1, 72, 24 * 20), _reading(2, 50, 1)]
 
-    def _report(self, db: WaterTrackingDB, host: str = "gateway.example.com") -> WaterUsageReport:
+    def _report(self, db: WaterTrackingDB, host: str = "AA:BB:CC:DD:EE:FF") -> WaterUsageReport:
         return WeeklyReporter(str(db.db_path)).generate_period_report_with_dates(
             NOW - timedelta(days=7),
             NOW,
             zone_thresholds={},
             schedule_zones={},
-            soil_gateway_host=host,
+            soil_gateway_mac=host,
             soil_channel_names={2: "Fig 12in"},
         )
 
@@ -186,10 +206,10 @@ class FakeEcowitt:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
 
-    def soil_readings(self, now: datetime) -> list[SoilReading]:
+    def soil_readings(self) -> list[SoilReading]:
         if self.fail:
-            raise requests.ConnectionError("gateway down")
-        return parse_soil(PAYLOAD, now)
+            raise requests.ConnectionError("Ecowitt cloud down")
+        return parse_soil(DATA)
 
 
 class TestCollector:

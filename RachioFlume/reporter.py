@@ -193,7 +193,7 @@ class WeeklyReporter:
         percent_above: Optional[float] = None,
         min_runtime_minutes: Optional[int] = None,
         schedule_zones: Optional[Dict[str, List[int]]] = None,
-        soil_gateway_host: Optional[str] = None,
+        soil_gateway_mac: Optional[str] = None,
         soil_channel_names: Optional[Dict[int, str]] = None,
     ) -> WaterUsageReport:
         """Generate a comprehensive period report.
@@ -206,7 +206,7 @@ class WeeklyReporter:
                 each read from config when omitted
             schedule_zones: Zone numbers per enabled Rachio schedule, used to say
                 why a zone did not run; None when unknown (reasons fall back)
-            soil_gateway_host: Ecowitt gateway; read from config when omitted.
+            soil_gateway_mac: Ecowitt gateway; read from config when omitted.
                 Set means soil readings are expected, so their absence is a problem
             soil_channel_names: Report label per soil channel; read from config when omitted
 
@@ -221,7 +221,7 @@ class WeeklyReporter:
         # threshold (baseline + slack) and count how many sessions crossed it.
         rf_cfg = get_config().rachio_flume
         za_cfg = rf_cfg.alerts.zone_anomaly
-        soil_host = rf_cfg.soil_gateway_host if soil_gateway_host is None else soil_gateway_host
+        soil_host = rf_cfg.soil_gateway_mac if soil_gateway_mac is None else soil_gateway_mac
         soil_names = rf_cfg.soil_channel_names if soil_channel_names is None else soil_channel_names
         abs_gpm = za_cfg.absolute_gpm if absolute_gpm is None else absolute_gpm
         pct_above = za_cfg.percent_above if percent_above is None else percent_above
