@@ -236,6 +236,15 @@ class RingBeamsConfig:
 
 
 @dataclass
+class AlexaConfig:
+    """Alexa routines client (AlexaRoutines/), signed in through alexa-cookie2"""
+
+    token_file: str  # alexa-cookie2 result: localCookie, csrf, refresh data
+    base_url: str  # Alexa web API host, e.g. https://alexa.amazon.com
+    schedules: list[dict]  # schedule routines, as AlexaRoutines/schedules.py specs
+
+
+@dataclass
 class FrameAlbumsConfig:
     """The weekly album queue for the Frame TV (SamsungFrame/frame_album.py)"""
 
@@ -625,6 +634,7 @@ class Config:
     rheem: RheemConfig
     ring: RingConfig
     ring_beams: RingBeamsConfig
+    alexa: AlexaConfig
     samsung_frame: SamsungFrameConfig
     rachio: RachioConfig
     flume: FlumeConfig

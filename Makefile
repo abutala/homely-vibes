@@ -38,13 +38,14 @@ setup: ## Set up the development environment
 	@test -x .venv/bin/python || { echo "${RED}❌ setup failed: .venv/bin/python is missing${RESET}"; exit 1; }
 	@echo "${GREEN}✨ Done ($$(.venv/bin/python --version)). Activate with: source .venv/bin/activate${RESET}"
 
-node-deps: ## Install Node sidecar dependencies (RingBeams)
+node-deps: ## Install Node sidecar dependencies (RingBeams, AlexaRoutines)
 	@echo "📦 Installing Node sidecar dependencies"
 	@command -v npm >/dev/null 2>&1 || { \
 		echo "${RED}❌ npm not found on PATH${RESET}"; \
 		echo "${YELLOW}💡 nvm users: PATH=\"$$HOME/.local/bin:$$PATH\" make node-deps${RESET}"; \
 		exit 1; }
 	@cd RingBeams && npm ci --ignore-scripts
+	@cd AlexaRoutines && npm ci --ignore-scripts
 	@echo "${GREEN}✅ Node sidecar deps installed${RESET}"
 
 formal-deps: ## Install Quint for the formal models (formal/); not part of setup
