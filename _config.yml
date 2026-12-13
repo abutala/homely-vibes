@@ -53,6 +53,7 @@ exclude:
 - .github/
 - agents/
 - AppleNotesBackup/
+- AlexaRoutines/
 - August/
 - AugustUnlock/
 - BLEWidgetRig/
