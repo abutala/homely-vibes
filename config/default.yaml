@@ -343,6 +343,12 @@ alexa:
   base_url: https://alexa.amazon.com
   schedules: []  # set in local.yaml; AlexaRoutines/routines.py syncs Alexa to it
 
+# === Foscam arming (FoscamArming/) ===
+# Ring Home/Away: Foscam motion on, night vision auto. Disarmed: both off.
+foscam_arming:
+  ring_location_id: ""  # set in local.yaml
+  night_vision_off: []  # node_check names of cameras that never need night vision
+
 # === Samsung Frame TV ===
 samsung_frame:
   ip: "192.168.X.Y"

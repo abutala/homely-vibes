@@ -245,6 +245,14 @@ class AlexaConfig:
 
 
 @dataclass
+class FoscamArmingConfig:
+    """Foscam motion and night vision follow the Ring mode (FoscamArming/)"""
+
+    ring_location_id: str  # the Ring location whose mode arms the Foscams
+    night_vision_off: list[str]  # node_check names whose night vision stays off in every mode
+
+
+@dataclass
 class FrameAlbumsConfig:
     """The weekly album queue for the Frame TV (SamsungFrame/frame_album.py)"""
 
@@ -634,6 +642,7 @@ class Config:
     rheem: RheemConfig
     ring: RingConfig
     ring_beams: RingBeamsConfig
+    foscam_arming: FoscamArmingConfig
     alexa: AlexaConfig
     samsung_frame: SamsungFrameConfig
     rachio: RachioConfig
