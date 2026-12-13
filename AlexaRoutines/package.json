@@ -1,0 +1,12 @@
+{
+  "name": "alexaroutines",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Amazon sign-in for the Alexa routines client",
+  "scripts": {
+    "login": "node login.cjs"
+  },
+  "dependencies": {
+    "alexa-cookie2": "5.0.6"
+  }
+}

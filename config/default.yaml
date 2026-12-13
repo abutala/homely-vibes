@@ -336,6 +336,13 @@ ring_beams:
   sidecar_timeout_seconds: 45
   offline_after_hours: 36
 
+# === Alexa routines (AlexaRoutines/) ===
+# Sign in once: node AlexaRoutines/login.cjs config/tokens/alexa_cookie.json
+alexa:
+  token_file: config/tokens/alexa_cookie.json
+  base_url: https://alexa.amazon.com
+  schedules: []  # set in local.yaml; AlexaRoutines/routines.py syncs Alexa to it
+
 # === Samsung Frame TV ===
 samsung_frame:
   ip: "192.168.X.Y"
