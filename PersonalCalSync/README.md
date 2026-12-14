@@ -111,7 +111,7 @@ cd PersonalCalSync
 clasp push        # uploads calendar-sync.gs and appsscript.json (see .claspignore)
 ```
 
-Tests: `node --test PersonalCalSync/tests` (also run by `make test`).
+Tests: `node --test PersonalCalSync/tests/calendar_sync.test.js` (also run by `make test`).
 
 To trigger an immediate sync after pushing (instead of waiting for the 15-minute timer), open the Apps Script editor, select `initialSync` from the function dropdown, and click **Run**.
 

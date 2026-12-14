@@ -1,5 +1,5 @@
 // Runs calendar-sync.gs in Node with Apps Script stubs. Script timezone: America/Los_Angeles.
-// Run: node --test PersonalCalSync/tests (result does not depend on the host zone)
+// Run: node --test PersonalCalSync/tests/calendar_sync.test.js (result does not depend on the host zone)
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
