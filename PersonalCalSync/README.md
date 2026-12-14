@@ -108,8 +108,10 @@ This creates `.clasp.json` (gitignored — contains your script ID) and `appsscr
 
 ```bash
 cd PersonalCalSync
-clasp push        # uploads calendar-sync.gs to Apps Script
+clasp push        # uploads calendar-sync.gs and appsscript.json (see .claspignore)
 ```
+
+Tests: `node --test PersonalCalSync/tests/calendar_sync.test.js` (also run by `make test`).
 
 To trigger an immediate sync after pushing (instead of waiting for the 15-minute timer), open the Apps Script editor, select `initialSync` from the function dropdown, and click **Run**.
 
@@ -134,6 +136,7 @@ To trigger an immediate sync after pushing (instead of waiting for the 15-minute
 |---|---|
 | `initialSync()` | One-time full sync with logging |
 | `syncCalendar()` | Standard sync (used by trigger) |
+| `backfillSync()` | Sync that also re-checks the past 30 days. Run once after a parser fix |
 | `cleanupAllBlockers()` | Remove all synced blocker events |
 
 ## Privacy model

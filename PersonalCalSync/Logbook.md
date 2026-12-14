@@ -18,6 +18,6 @@ Enterprise Google Workspace often blocks external calendar access via `CalendarA
 
 ## Landmines
 
-- Timezone: `TZID`-qualified timestamps are parsed as local (Apps Script server) timezone. Events on personal calendars in different timezones may be off by one hour during DST transitions.
+- Timezone: every time is read in its own zone — `TZID` if set, UTC for a `Z` suffix, the script's zone (`appsscript.json`) for a floating time. Recurring events expand on the event zone's wall clock, so DST in either zone never shifts them. Before 2026-12, `TZID` was ignored and an event made in another zone landed at the same clock time in Pacific (11:00 ET showed at 11:00 PT). After a parser fix, run `backfillSync()` once: the 15-minute trigger only fixes events from now on.
 - Sync window: only the next `SYNC_DAYS_AHEAD` (180) days are checked. Events beyond that window that were previously synced will not be cleaned up until they fall within the window.
 - "Free" events are still created as blocker events (so you see them on your work calendar) but marked transparent, so coworkers **can** book over them — they don't reserve the time.

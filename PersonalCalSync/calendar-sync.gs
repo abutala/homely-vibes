@@ -39,11 +39,21 @@ var NONBUSY_COLOR_ID = '5';
 var BATCH_SIZE = 10;
 var BATCH_PAUSE_MS = 2000;
 
+var BACKFILL_DAYS_BACK = 30;
+var DAY_MS = 24 * 60 * 60 * 1000;
+
 function syncCalendar() {
   var now = new Date();
-  var startDate = new Date(now.getTime() - 60 * 60 * 1000);
-  var endDate = new Date(now.getTime() + SYNC_DAYS_AHEAD * 24 * 60 * 60 * 1000);
+  syncWindow(new Date(now.getTime() - 60 * 60 * 1000), new Date(now.getTime() + SYNC_DAYS_AHEAD * DAY_MS));
+}
 
+// Re-syncs past blockers too, so a parser fix also corrects events already passed.
+function backfillSync() {
+  var now = new Date();
+  syncWindow(new Date(now.getTime() - BACKFILL_DAYS_BACK * DAY_MS), new Date(now.getTime() + SYNC_DAYS_AHEAD * DAY_MS));
+}
+
+function syncWindow(startDate, endDate) {
   var personalEvents = fetchPersonalEvents(startDate, endDate);
   if (personalEvents === null) {
     Logger.log('Failed to fetch personal events, skipping sync to preserve existing blockers.');
@@ -157,6 +167,7 @@ function parseICS(icsText, startDate, endDate) {
     if (!dtStart) continue;
 
     var isAllDay = isAllDayEvent(block);
+    var tz = extractTZID(block, 'DTSTART') || Session.getScriptTimeZone();
     var duration = getDuration(dtStart, dtEnd, isAllDay);
 
     var rrule = extractICSField(block, 'RRULE');
@@ -166,7 +177,7 @@ function parseICS(icsText, startDate, endDate) {
 
     if (rrule) {
       var masterTitle = extractICSField(block, 'SUMMARY');
-      var instances = expandRRule(rrule, dtStart, duration, isAllDay, exdates, startDate, endDate, uid, overridesByUid[uid] || {}, masterTitle, isFree, isTentative);
+      var instances = expandRRule(rrule, dtStart, duration, isAllDay, exdates, startDate, endDate, uid, overridesByUid[uid] || {}, masterTitle, isFree, isTentative, tz);
       for (var j = 0; j < instances.length; j++) {
         events.push(instances[j]);
       }
@@ -204,9 +215,10 @@ function extractAllEXDATEs(block) {
     if (lines[i].indexOf('EXDATE') !== 0) continue;
     var colonIdx = lines[i].indexOf(':');
     if (colonIdx === -1) continue;
+    var tzid = tzidFromLine(lines[i]);
     var values = lines[i].substring(colonIdx + 1).split(',');
     for (var j = 0; j < values.length; j++) {
-      var dt = parseICSDateValue(values[j].trim());
+      var dt = parseICSDateValue(values[j].trim(), tzid);
       if (dt) exdates[dt.getTime()] = true;
     }
   }
@@ -274,7 +286,7 @@ function getMyEmail() {
 
 // --- RRULE Expansion ---
 
-function expandRRule(rrule, dtStart, duration, isAllDay, exdates, windowStart, windowEnd, uid, overrides, masterTitle, masterFree, masterTentative) {
+function expandRRule(rrule, dtStart, duration, isAllDay, exdates, windowStart, windowEnd, uid, overrides, masterTitle, masterFree, masterTentative, tz) {
   var parts = parseRRuleParts(rrule);
   var freq = parts['FREQ'];
   var interval = parseInt(parts['INTERVAL'] || '1');
@@ -283,8 +295,11 @@ function expandRRule(rrule, dtStart, duration, isAllDay, exdates, windowStart, w
   var byDay = parts['BYDAY'] ? parts['BYDAY'].split(',') : null;
   var byMonthDay = parts['BYMONTHDAY'] ? parts['BYMONTHDAY'].split(',').map(function(d) { return parseInt(d); }) : null;
 
+  // Expand on the event's own wall clock (held as UTC fields), then map each
+  // instance back to an instant. DST in the event's zone then never shifts it.
+  var wallStart = toWallClock(dtStart, tz);
   var instances = [];
-  var cursor = new Date(dtStart.getTime());
+  var cursor = new Date(wallStart.getTime());
   var generated = 0;
   var maxIterations = 1000;
   var iterations = 0;
@@ -292,12 +307,12 @@ function expandRRule(rrule, dtStart, duration, isAllDay, exdates, windowStart, w
   while (iterations < maxIterations) {
     iterations++;
 
-    var candidates = getCandidatesForPeriod(cursor, freq, byDay, byMonthDay, dtStart, isAllDay);
+    var candidates = getCandidatesForPeriod(cursor, freq, byDay, byMonthDay, wallStart, isAllDay);
 
     for (var c = 0; c < candidates.length; c++) {
-      var candidate = candidates[c];
+      if (candidates[c] < wallStart) continue;
+      var candidate = fromWallClock(candidates[c], tz);
 
-      if (candidate < dtStart) continue;
       if (until && candidate > until) return instances;
       if (count !== null && generated >= count) return instances;
       if (candidate > windowEnd) return instances;
@@ -377,9 +392,9 @@ function getWeekDayCandidates(weekStart, byDay, dtStart, isAllDay) {
   var candidates = [];
 
   var monday = new Date(weekStart.getTime());
-  var dow = monday.getDay();
+  var dow = monday.getUTCDay();
   var diff = dow === 0 ? -6 : 1 - dow;
-  monday.setDate(monday.getDate() + diff);
+  monday.setUTCDate(monday.getUTCDate() + diff);
 
   for (var i = 0; i < byDay.length; i++) {
     var targetDay = dayMap[byDay[i].replace(/^[+-]?\d+/, '')];
@@ -387,12 +402,12 @@ function getWeekDayCandidates(weekStart, byDay, dtStart, isAllDay) {
 
     var candidate = new Date(monday.getTime());
     var daysToAdd = targetDay === 0 ? 6 : targetDay - 1;
-    candidate.setDate(candidate.getDate() + daysToAdd);
+    candidate.setUTCDate(candidate.getUTCDate() + daysToAdd);
 
     if (isAllDay) {
-      candidate.setHours(0, 0, 0, 0);
+      candidate.setUTCHours(0, 0, 0, 0);
     } else {
-      candidate.setHours(dtStart.getHours(), dtStart.getMinutes(), dtStart.getSeconds(), 0);
+      candidate.setUTCHours(dtStart.getUTCHours(), dtStart.getUTCMinutes(), dtStart.getUTCSeconds(), 0);
     }
 
     candidates.push(candidate);
@@ -404,18 +419,18 @@ function getWeekDayCandidates(weekStart, byDay, dtStart, isAllDay) {
 
 function getMonthDayCandidates(cursor, byMonthDay, dtStart, isAllDay) {
   var candidates = [];
-  var year = cursor.getFullYear();
-  var month = cursor.getMonth();
-  var daysInMonth = new Date(year, month + 1, 0).getDate();
+  var year = cursor.getUTCFullYear();
+  var month = cursor.getUTCMonth();
+  var daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
   for (var i = 0; i < byMonthDay.length; i++) {
     var day = byMonthDay[i];
     if (day < 0) day = daysInMonth + day + 1;
     if (day < 1 || day > daysInMonth) continue;
 
-    var candidate = new Date(year, month, day);
+    var candidate = new Date(Date.UTC(year, month, day));
     if (!isAllDay) {
-      candidate.setHours(dtStart.getHours(), dtStart.getMinutes(), dtStart.getSeconds(), 0);
+      candidate.setUTCHours(dtStart.getUTCHours(), dtStart.getUTCMinutes(), dtStart.getUTCSeconds(), 0);
     }
     candidates.push(candidate);
   }
@@ -427,8 +442,8 @@ function getMonthDayCandidates(cursor, byMonthDay, dtStart, isAllDay) {
 function getMonthByDayCandidates(cursor, byDay, dtStart, isAllDay) {
   var dayMap = {'SU': 0, 'MO': 1, 'TU': 2, 'WE': 3, 'TH': 4, 'FR': 5, 'SA': 6};
   var candidates = [];
-  var year = cursor.getFullYear();
-  var month = cursor.getMonth();
+  var year = cursor.getUTCFullYear();
+  var month = cursor.getUTCMonth();
 
   for (var i = 0; i < byDay.length; i++) {
     var match = byDay[i].match(/^([+-]?\d+)?([A-Z]{2})$/);
@@ -440,21 +455,21 @@ function getMonthByDayCandidates(cursor, byDay, dtStart, isAllDay) {
 
     var candidate;
     if (nth > 0) {
-      var first = new Date(year, month, 1);
-      var firstDow = first.getDay();
+      var first = new Date(Date.UTC(year, month, 1));
+      var firstDow = first.getUTCDay();
       var daysUntil = (targetDay - firstDow + 7) % 7;
-      candidate = new Date(year, month, 1 + daysUntil + (nth - 1) * 7);
+      candidate = new Date(Date.UTC(year, month, 1 + daysUntil + (nth - 1) * 7));
     } else {
-      var last = new Date(year, month + 1, 0);
-      var lastDow = last.getDay();
+      var last = new Date(Date.UTC(year, month + 1, 0));
+      var lastDow = last.getUTCDay();
       var daysBack = (lastDow - targetDay + 7) % 7;
-      candidate = new Date(year, month + 1, -daysBack + (nth + 1) * 7);
+      candidate = new Date(Date.UTC(year, month + 1, -daysBack + (nth + 1) * 7));
     }
 
-    if (candidate.getMonth() !== month) continue;
+    if (candidate.getUTCMonth() !== month) continue;
 
     if (!isAllDay) {
-      candidate.setHours(dtStart.getHours(), dtStart.getMinutes(), dtStart.getSeconds(), 0);
+      candidate.setUTCHours(dtStart.getUTCHours(), dtStart.getUTCMinutes(), dtStart.getUTCSeconds(), 0);
     }
     candidates.push(candidate);
   }
@@ -467,16 +482,16 @@ function advanceCursor(cursor, freq, interval, isAllDay) {
   var next = new Date(cursor.getTime());
   switch (freq) {
     case 'DAILY':
-      next.setDate(next.getDate() + interval);
+      next.setUTCDate(next.getUTCDate() + interval);
       break;
     case 'WEEKLY':
-      next.setDate(next.getDate() + 7 * interval);
+      next.setUTCDate(next.getUTCDate() + 7 * interval);
       break;
     case 'MONTHLY':
-      next.setMonth(next.getMonth() + interval);
+      next.setUTCMonth(next.getUTCMonth() + interval);
       break;
     case 'YEARLY':
-      next.setFullYear(next.getFullYear() + interval);
+      next.setUTCFullYear(next.getUTCFullYear() + interval);
       break;
   }
   return next;
@@ -508,21 +523,49 @@ function extractICSDateTime(block, fieldName) {
     var colonIdx = line.indexOf(':');
     if (colonIdx === -1) continue;
     var value = line.substring(colonIdx + 1).trim();
-    return parseICSDateValue(value);
+    return parseICSDateValue(value, tzidFromLine(line));
   }
   return null;
 }
 
-function parseICSDateValue(value) {
+function extractTZID(block, fieldName) {
+  var lines = block.split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i].indexOf(fieldName) === 0) return tzidFromLine(lines[i]);
+  }
+  return null;
+}
+
+function tzidFromLine(line) {
+  var colonIdx = line.indexOf(':');
+  var params = colonIdx === -1 ? line : line.substring(0, colonIdx);
+  var match = params.match(/;TZID=([^;]+)/);
+  return match ? match[1].replace(/"/g, '') : null;
+}
+
+// --- Timezones ---
+
+// The instant's wall-clock time in tz, held in the UTC fields of a Date.
+function toWallClock(date, tz) {
+  return new Date(Utilities.formatDate(date, tz, "yyyy-MM-dd'T'HH:mm:ss") + 'Z');
+}
+
+// Inverse of toWallClock: the instant whose wall-clock time in tz is wall.
+function fromWallClock(wall, tz) {
+  var guess = wall.getTime();
+  var first = guess - (toWallClock(new Date(guess), tz).getTime() - guess);
+  return new Date(guess - (toWallClock(new Date(first), tz).getTime() - first));
+}
+
+function parseICSDateValue(value, tzid) {
   if (!value) return null;
 
   // VALUE=DATE format: 20260408
   if (value.length === 8 && /^\d{8}$/.test(value)) {
-    return new Date(
-      parseInt(value.substr(0, 4)),
-      parseInt(value.substr(4, 2)) - 1,
-      parseInt(value.substr(6, 2))
-    );
+    var day = new Date(Date.UTC(
+      parseInt(value.substr(0, 4)), parseInt(value.substr(4, 2)) - 1, parseInt(value.substr(6, 2))
+    ));
+    return fromWallClock(day, Session.getScriptTimeZone());
   }
 
   // Full datetime: 20260408T143000Z or 20260408T143000
@@ -533,12 +576,13 @@ function parseICSDateValue(value) {
         parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]),
         parseInt(match[4]), parseInt(match[5]), parseInt(match[6])
       ));
-    } else {
-      return new Date(
-        parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]),
-        parseInt(match[4]), parseInt(match[5]), parseInt(match[6])
-      );
     }
+    var wall = new Date(Date.UTC(
+      parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3]),
+      parseInt(match[4]), parseInt(match[5]), parseInt(match[6])
+    ));
+    // No TZID and no Z = floating time: read it in the script's zone.
+    return fromWallClock(wall, tzid || Session.getScriptTimeZone());
   }
 
   return null;
