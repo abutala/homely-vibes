@@ -105,18 +105,18 @@ def test_blocks_a_stranger_and_pushes_its_name_but_never_logs_it(
 
 def test_a_blocked_labelled_device_is_named_by_its_saved_label(tmp_path: Path) -> None:
     deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
-    gk, notifier = make(tmp_path, deco, labels={STRANGER: "Kindle Paperwhite Kids - Rian"})
+    gk, notifier = make(tmp_path, deco, labels={STRANGER: "Reader - Owner"})
     assert gk.check_once(NOW) == [STRANGER]
-    assert notifier.sent[0][0].startswith("Kindle Paperwhite Kids - Rian\n")
+    assert notifier.sent[0][0].startswith("Reader - Owner\n")
 
 
 def test_a_label_saved_under_another_mac_form_still_names_the_device(tmp_path: Path) -> None:
     deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
     gk, notifier = make(
-        tmp_path, deco, labels={STRANGER.replace("-", ":").lower(): "Kindle - Rian"}
+        tmp_path, deco, labels={STRANGER.replace("-", ":").lower(): "Reader - Owner"}
     )
     gk.check_once(NOW)
-    assert notifier.sent[0][0].startswith("Kindle - Rian\n")
+    assert notifier.sent[0][0].startswith("Reader - Owner\n")
 
 
 def test_a_bad_label_mac_fails_at_start_not_mid_tick(tmp_path: Path) -> None:
@@ -176,8 +176,8 @@ def test_each_shared_mac_gets_its_own_push(tmp_path: Path) -> None:
 
 class TestPushLabel:
     def test_a_saved_label_leads_the_push(self) -> None:
-        label = push_label(iot(STRANGER), {STRANGER: "Kindle - Rian"})
-        assert label == f'Kindle - Rian\n"Secret Phone"\n{STRANGER} · phone'
+        label = push_label(iot(STRANGER), {STRANGER: "Reader - Owner"})
+        assert label == f'Reader - Owner\n"Secret Phone"\n{STRANGER} · phone'
 
     def test_a_device_without_a_name_shows_mac_and_type(self) -> None:
         assert push_label(iot(STRANGER, name="")) == f"{STRANGER} · phone"
