@@ -119,7 +119,7 @@ def describe(client: dict[str, Any]) -> str:
 
 
 def push_label(client: dict[str, Any], labels: Optional[Mapping[str, str]] = None) -> str:
-    """Our saved label (`deco_names`) when the MAC has one, then the device's
+    """Our saved label (`labels`, canonical MAC keys) when the MAC has one, then the device's
     self-reported name, then MAC and type. For a push only.
 
     The device picks its own name, so it can claim anything; the MAC stays the
@@ -127,7 +127,7 @@ def push_label(client: dict[str, Any], labels: Optional[Mapping[str, str]] = Non
     The saved label is ours, so it leads, unquoted.
     """
     mac = canonical_mac(client["mac"])
-    saved = next((v for k, v in (labels or {}).items() if canonical_mac(k) == mac), None)
+    saved = (labels or {}).get(mac)
     raw = decode_name(client.get("name", "")).replace('"', "'")
     name = "".join(ch for ch in raw if ch.isprintable()).strip()
     if len(name) > MAX_NAME_CHARS:
@@ -150,8 +150,9 @@ class IotGatekeeper:
         labels: Optional[Mapping[str, str]] = None,
     ) -> None:
         self.cfg = cfg
-        # MAC -> our saved label (`deco_names`), to name a device in a push.
-        self.labels = dict(labels or {})
+        # Canonical MAC -> our saved label (`deco_names`), to name a device in a
+        # push. Raises ValueError on a bad MAC or a blank label, at start, not mid-tick.
+        self.labels = canonical_names(labels)
         self.deco = deco
         self.notifier = notifier
         self.logger = logger
@@ -293,8 +294,10 @@ class IotGatekeeper:
             self.state.released[mac] = now
             self.logger.info("Unblocked by hand in the Deco app: %s", mac)
             if not dry_run:
+                saved = self.labels.get(mac)
                 self._send(
-                    f"{mac}\n\nUnblocked in the Deco app. It stays allowed.\n"
+                    (f"{saved}\n" if saved else "")
+                    + f"{mac}\n\nUnblocked in the Deco app. It stays allowed.\n"
                     f'To keep it allowed for good, add to allowed_macs:\n- "{mac}"',
                     0,
                 )
