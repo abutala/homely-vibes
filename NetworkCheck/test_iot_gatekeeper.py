@@ -71,6 +71,7 @@ def make(
     allowed: Optional[list[Any]] = None,
     enforce: Optional[list[str]] = None,
     shadow: Optional[list[str]] = None,
+    labels: Optional[dict[str, str]] = None,
 ) -> tuple[IotGatekeeper, FakeNotifier]:
     cfg = IotGatekeeperConfig(
         enabled=True,
@@ -82,7 +83,9 @@ def make(
         state_file="state.json",
     )
     notifier = FakeNotifier()
-    gk = IotGatekeeper(cfg, deco, notifier, logging.getLogger("test"), str(tmp_path / "state.json"))
+    gk = IotGatekeeper(
+        cfg, deco, notifier, logging.getLogger("test"), str(tmp_path / "state.json"), labels or {}
+    )
     return gk, notifier
 
 
@@ -98,6 +101,13 @@ def test_blocks_a_stranger_and_pushes_its_name_but_never_logs_it(
     message = notifier.sent[0][0]
     assert message.startswith(f'"Secret Phone"\n{STRANGER} · phone\n')
     assert "Secret Phone" not in caplog.text
+
+
+def test_a_blocked_labelled_device_is_named_by_its_saved_label(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN), iot(STRANGER)])
+    gk, notifier = make(tmp_path, deco, labels={STRANGER: "Kindle Paperwhite Kids - Rian"})
+    assert gk.check_once(NOW) == [STRANGER]
+    assert notifier.sent[0][0].startswith("Kindle Paperwhite Kids - Rian\n")
 
 
 def test_each_blocked_device_gets_its_own_push(tmp_path: Path) -> None:
@@ -141,6 +151,15 @@ def test_each_shared_mac_gets_its_own_push(tmp_path: Path) -> None:
 
 
 class TestPushLabel:
+    def test_a_saved_label_leads_the_push(self) -> None:
+        label = push_label(iot(STRANGER), {STRANGER: "Kindle - Rian"})
+        assert label == f'Kindle - Rian\n"Secret Phone"\n{STRANGER} · phone'
+
+    def test_a_label_saved_under_another_mac_form_still_matches(self) -> None:
+        assert push_label(
+            iot(STRANGER), {STRANGER.replace("-", ":").lower(): "Kindle - Rian"}
+        ).startswith("Kindle - Rian\n")
+
     def test_a_device_without_a_name_shows_mac_and_type(self) -> None:
         assert push_label(iot(STRANGER, name="")) == f"{STRANGER} · phone"
 

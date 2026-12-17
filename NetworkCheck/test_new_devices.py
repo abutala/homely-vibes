@@ -116,6 +116,15 @@ def test_watched_join_push_carries_the_capture_command(tmp_path: Path) -> None:
     assert capture_command("192.168.1.91", VENDOR) in message
 
 
+def test_watched_join_push_leads_with_the_saved_label(tmp_path: Path) -> None:
+    n, p = FakeNotifier(), Probes()
+    labels = {VENDOR: "GoPro Hero 10"}
+    tracker(tmp_path, n, p, watch=[VENDOR], labels=labels).track([], NOW)
+    tracker(tmp_path, n, p, watch=[VENDOR], labels=labels).track([client(VENDOR)], NOW + 300)
+    ((message, _, _),) = n.sent
+    assert message.splitlines()[0] == 'Watched device joined on iot: GoPro Hero 10 ("espressif")'
+
+
 def test_a_failed_probe_still_records_and_pushes(tmp_path: Path) -> None:
     def broken(ip: str) -> dict[str, Any]:
         raise OSError("no route")

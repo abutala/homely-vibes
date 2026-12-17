@@ -455,7 +455,7 @@ Deco unit. The rules are in `new_device_policy.py`.
 | New fixed vendor MAC, no label | yes | yes | yes, except on guest | P0, once |
 | New random (private) MAC | yes | no | no | none |
 | New MAC that has a `deco_names` label | yes | no | no | none |
-| MAC in `watch_macs`, on each join | yes, every join | yes | yes, except on guest | P0 at most once per 6 h, with the capture command |
+| MAC in `watch_macs`, on each join | yes, every join | yes | yes, except on guest | P0 at most once per 6 h, with the capture command; it leads with the saved label when the MAC has one |
 
 The vendor comes from maclookup.app; only the first three octets leave the house. The probes
 run as the normal user and take a few seconds: reverse DNS, the mDNS name (when
@@ -548,8 +548,9 @@ carry MAC, IP and SSID only.
   Deco app (once). Also, at most once a day each: a MAC skipped because it is also on another network; a stranger on a
   shadow network; a failed login.
 
-Every device gets its own push, never a list: the device's self-reported name
-on the first line, then its MAC and type, then what happened. A refusal pushes
+Every device gets its own push, never a list: our saved label (`deco_names`) first
+when the MAC has one, then the device's self-reported name, then its MAC and type,
+then what happened. A refusal pushes
 once a day per unknown device. One exception: more shadow strangers than
 `max_blocks_per_tick` get one count-only push instead. The cron log shows only MAC and type. A device
 picks its own name, so trust the MAC, not the name.

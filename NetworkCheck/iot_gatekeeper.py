@@ -31,7 +31,7 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 from lib.config import IotGatekeeperConfig, get_config
 from lib.file_lock import LockTimeoutError
@@ -118,19 +118,23 @@ def describe(client: dict[str, Any]) -> str:
     return f"{canonical_mac(client['mac'])} ({client.get('client_type', '?')})"
 
 
-def push_label(client: dict[str, Any]) -> str:
-    """The device's self-reported name on one line, MAC and type on the next.
-    For a push only.
+def push_label(client: dict[str, Any], labels: Optional[Mapping[str, str]] = None) -> str:
+    """Our saved label (`deco_names`) when the MAC has one, then the device's
+    self-reported name, then MAC and type. For a push only.
 
     The device picks its own name, so it can claim anything; the MAC stays the
     identity. Quotes and control characters are dropped and the name is cut.
+    The saved label is ours, so it leads, unquoted.
     """
+    mac = canonical_mac(client["mac"])
+    saved = next((v for k, v in (labels or {}).items() if canonical_mac(k) == mac), None)
     raw = decode_name(client.get("name", "")).replace('"', "'")
     name = "".join(ch for ch in raw if ch.isprintable()).strip()
     if len(name) > MAX_NAME_CHARS:
         name = name[:MAX_NAME_CHARS] + "…"
-    ident = f"{canonical_mac(client['mac'])} · {client.get('client_type', '?')}"
-    return f'"{name}"\n{ident}' if name else ident
+    ident = f"{mac} · {client.get('client_type', '?')}"
+    lines = ([saved] if saved else []) + ([f'"{name}"'] if name else []) + [ident]
+    return "\n".join(lines)
 
 
 class IotGatekeeper:
@@ -143,8 +147,11 @@ class IotGatekeeper:
         notifier: Notifier,
         logger: logging.Logger,
         state_file: str,
+        labels: Optional[Mapping[str, str]] = None,
     ) -> None:
         self.cfg = cfg
+        # MAC -> our saved label (`deco_names`), to name a device in a push.
+        self.labels = dict(labels or {})
         self.deco = deco
         self.notifier = notifier
         self.logger = logger
@@ -227,7 +234,7 @@ class IotGatekeeper:
                 0,
                 now,
                 dry_run,
-                push=f"{push_label(client)}\n\nNot blocked: also on another network,\n"
+                push=f"{push_label(client, self.labels)}\n\nNot blocked: also on another network,\n"
                 "and the Deco block is mesh-wide.",
             )
         if plan.refusal:
@@ -238,7 +245,7 @@ class IotGatekeeper:
                     1,
                     now,
                     dry_run,
-                    push=f"{push_label(client)}\n\nNot blocked: {plan.refusal}.",
+                    push=f"{push_label(client, self.labels)}\n\nNot blocked: {plan.refusal}.",
                 )
             if not plan.strangers:
                 self._notice("refusal", f"Blocked nothing: {plan.refusal}", 1, now, dry_run)
@@ -262,13 +269,13 @@ class IotGatekeeper:
                     1,
                     now,
                     dry_run,
-                    push=f"{push_label(client)}\n\nBlock failed: {err}",
+                    push=f"{push_label(client, self.labels)}\n\nBlock failed: {err}",
                 )
                 break
             self.logger.info("Blocked %s", describe(client))
             self.state.blocked_by_us[mac] = now
             self._send(
-                f"{push_label(client)}\n\nBlocked on the {client.get('interface')} Wi-Fi.\n"
+                f"{push_label(client, self.labels)}\n\nBlocked on the {client.get('interface')} Wi-Fi.\n"
                 "Undo: unblock it in the Deco app\n"
                 "(Blocked clients). It then stays allowed.",
                 0,
@@ -316,7 +323,7 @@ class IotGatekeeper:
                 0,
                 now,
                 dry_run,
-                push=f"{push_label(client)}\n\nWould block on the {client.get('interface')} Wi-Fi"
+                push=f"{push_label(client, self.labels)}\n\nWould block on the {client.get('interface')} Wi-Fi"
                 " (shadow mode).\nIf it is ours, add it to allowed_macs.",
             )
 
@@ -395,7 +402,12 @@ def _build(logger: logging.Logger, deco: DecoClient) -> IotGatekeeper:
     cfg = get_config()
     gk = cfg.network_check.iot_gatekeeper
     state_file = os.path.join(cfg.paths.logging_dir, gk.state_file)
-    return IotGatekeeper(gk, deco, network_notifier(), logger, state_file)
+    try:
+        labels = canonical_names(cfg.network_check.deco_names)
+    except ValueError as err:
+        logger.error("Push labels off: bad deco_names: %s", err)
+        labels = {}
+    return IotGatekeeper(gk, deco, network_notifier(), logger, state_file, labels)
 
 
 def _run(args: argparse.Namespace, logger: logging.Logger) -> Optional[IotGatekeeper]:

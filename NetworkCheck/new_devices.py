@@ -276,7 +276,9 @@ class NewDeviceTracker:
     def _push(self, r: dict[str, Any]) -> None:
         head = "Watched device joined" if r["reason"] == "watch_join" else "New device"
         lines = [
-            f'{head} on {r["ssid"]}: "{r["self_name"] or "?"}"',
+            f'{head} on {r["ssid"]}: {r["label"]} ("{r["self_name"] or "?"}")'
+            if r.get("label")
+            else f'{head} on {r["ssid"]}: "{r["self_name"] or "?"}"',
             f"{r['mac']} · {r.get('vendor') or 'unknown vendor'} · {r['deco_type']}",
             f"{r['ip']} · {r['band']}",
         ]
