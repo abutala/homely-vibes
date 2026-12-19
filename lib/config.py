@@ -509,7 +509,7 @@ class IotGatekeeperConfig:
     max_unknown_share: float
     state_file: str
     # The Deco master's CPU or memory share at or over its limit for
-    # `load_alert_ticks` ticks in a row pushes a P1 once a day.
+    # `load_alert_ticks` readings in a row pushes a P1 once a day.
     cpu_alert: float
     mem_alert: float
     load_alert_ticks: int

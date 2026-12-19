@@ -490,11 +490,12 @@ assumption that the LAN plane survives the fault did not hold. Its P1 queued and
 after the recovery, since the push needs the internet the master carries.
 
 Deco keeps no log across a reboot and shows no uptime, so the cause is unknown. To have
-evidence next time, each gatekeeper tick now reads `admin/network?form=performance` on the
+evidence next time, each clean gatekeeper tick now reads `admin/network?form=performance` on the
 login it already holds and logs the master's CPU and memory share, and pushes a P1 when either
 stays high (`cpu_alert`, `mem_alert`, `load_alert_ticks`). The limits are a first guess: the one
 healthy reading was 4% CPU and 29% memory. Tune them once the log shows a baseline. A failed
-read is logged only, so it never stops the gating.
+read is logged only, so it never stops the gating. A master too sick to answer the client list
+leaves no load line: only the readings before the failure remain.
 
 Side effect: eWeLink plugs drop their relay for a moment when the Wi-Fi comes back, so desktops
 on them lost power about 30 s after the master returned. The plug's power-on state does not

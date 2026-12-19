@@ -488,3 +488,16 @@ def test_a_failed_load_read_still_gates_and_never_alerts(tmp_path: Path) -> None
     assert [c[0] for c in deco.block_calls] == [STRANGER]
     assert gk.state.read_failures == 0
     assert all("load" not in str(m).lower() for m in notifier.sent)
+
+
+def test_a_failed_load_read_resets_the_high_load_count(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN)])
+    deco.deco_load = DecoLoad(cpu=0.1, mem=0.9)
+    gk, notifier = make(tmp_path, deco)
+    gk.check_once(NOW)
+    gk.check_once(NOW + 300)
+    deco.load_error = DecoAPIError("timeout")
+    gk.check_once(NOW + 600)
+    deco.load_error = None
+    gk.check_once(NOW + 900)
+    assert notifier.sent == []

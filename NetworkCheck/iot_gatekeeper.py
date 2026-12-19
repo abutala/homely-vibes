@@ -93,7 +93,7 @@ class GatekeeperState:
     # MAC -> when it was unblocked by hand. Treated as allowed until it is in
     # allowed_macs, so the Deco app is the undo for a wrong block.
     released: dict[str, float] = field(default_factory=dict)
-    # Ticks in a row with the Deco master's CPU or memory over its limit.
+    # Load readings in a row with the Deco master's CPU or memory over its limit.
     high_load_ticks: int = 0
 
 
@@ -299,6 +299,7 @@ class IotGatekeeper:
             load = self.deco.load()
         except Exception as err:
             self.logger.error("Deco load read failed: %s", err)
+            self.state.high_load_ticks = 0
             return
         reading = f"cpu {load.cpu:.0%} mem {load.mem:.0%}"
         self.logger.info("Deco load: %s", reading)
