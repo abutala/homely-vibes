@@ -135,6 +135,9 @@ network_check:
     max_blocks_per_tick: 3
     max_unknown_share: 0.25    # over the cap AND over this share of clients: block nothing
     state_file: "iot_gatekeeper_state.json"
+    cpu_alert: 0.75        # Deco master load, a share; see the Logbook
+    mem_alert: 0.75
+    load_alert_ticks: 2    # two 5-min readings in a row: high for 5 min
   new_devices:
     enabled: false         # needs iot_gatekeeper enabled: it reads the same client list
     state_file: "new_devices_state.json"

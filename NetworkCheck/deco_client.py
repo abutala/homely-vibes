@@ -31,6 +31,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import quote_plus
 
@@ -161,6 +162,14 @@ def count_wireless_clients(clients: list[dict[str, Any]]) -> int:
     )
 
 
+@dataclass(frozen=True)
+class DecoLoad:
+    """The master unit's own use, each a share from 0 to 1."""
+
+    cpu: float
+    mem: float
+
+
 class DecoClient:
     """Local-API client for a TP-Link Deco mesh."""
 
@@ -233,6 +242,15 @@ class DecoClient:
         except (KeyError, TypeError) as err:
             raise DecoAPIError(f"Unexpected device_list response: {data}") from err
         return list(device_list)
+
+    def load(self) -> DecoLoad:
+        """The master unit's CPU and memory use. Only the master answers this form."""
+        data = self._read("admin/network", "performance", {"operation": "read"})
+        try:
+            result = data["result"]
+            return DecoLoad(cpu=float(result["cpu_usage"]), mem=float(result["mem_usage"]))
+        except (KeyError, TypeError, ValueError) as err:
+            raise DecoAPIError(f"Unexpected performance response: {data}") from err
 
     def list_clients(self) -> list[dict[str, Any]]:
         """Return every client the mesh currently sees, wired and wireless."""

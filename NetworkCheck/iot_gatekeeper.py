@@ -38,7 +38,7 @@ from lib.file_lock import LockTimeoutError
 from lib.logger import get_logger
 from lib.notifications import Notifier
 from NetworkCheck.common import deco_admin_lock, log_invocation, network_notifier
-from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient
+from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient, DecoLoad
 from NetworkCheck.deco_names import NameControl, canonical_names, sync_names
 from NetworkCheck.isolation_check import IsolationCheck
 from NetworkCheck.new_devices import NewDeviceTracker
@@ -73,6 +73,8 @@ class GateControl(Protocol):
 
     def unblock(self, macs: list[str]) -> None: ...
 
+    def load(self) -> DecoLoad: ...
+
 
 @dataclass
 class GatekeeperState:
@@ -91,6 +93,8 @@ class GatekeeperState:
     # MAC -> when it was unblocked by hand. Treated as allowed until it is in
     # allowed_macs, so the Deco app is the undo for a wrong block.
     released: dict[str, float] = field(default_factory=dict)
+    # Load readings in a row with the Deco master's CPU or memory over its limit.
+    high_load_ticks: int = 0
 
 
 def load_state(path: str) -> GatekeeperState:
@@ -171,7 +175,10 @@ class IotGatekeeper:
             return []
         try:
             plan = self._plan(now, dry_run)
-            return [] if plan is None else self._apply(plan, now, dry_run)
+            if plan is None:
+                return []
+            self._check_load(now, dry_run)
+            return self._apply(plan, now, dry_run)
         finally:
             # A dry run must not pause or reset the live job's counters.
             if not dry_run:
@@ -283,6 +290,29 @@ class IotGatekeeper:
             )
             done.append(mac)
         return done
+
+    def _check_load(self, now: float, dry_run: bool) -> None:
+        """Log the Deco master's load on the same login; push once it stays high.
+        Our own syslog is the only record: the Deco's is lost on each reboot. A
+        failed read is logged only: it must never stop the gating."""
+        try:
+            load = self.deco.load()
+        except Exception as err:
+            self.logger.error("Deco load read failed: %s", err)
+            self.state.high_load_ticks = 0
+            return
+        reading = f"cpu {load.cpu:.0%} mem {load.mem:.0%}"
+        self.logger.info("Deco load: %s", reading)
+        high = load.cpu >= self.cfg.cpu_alert or load.mem >= self.cfg.mem_alert
+        self.state.high_load_ticks = self.state.high_load_ticks + 1 if high else 0
+        if self.state.high_load_ticks >= self.cfg.load_alert_ticks:
+            self._notice(
+                "load",
+                f"Deco busy for {self.state.high_load_ticks} ticks: {reading}",
+                1,
+                now,
+                dry_run,
+            )
 
     def _note_releases(
         self, blocked: frozenset[str], allowed: frozenset[str], now: float, dry_run: bool

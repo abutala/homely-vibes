@@ -480,6 +480,28 @@ causes stacked:
   so the redirect never lands and the capture stays empty, which looks just like a device with
   nothing to say. Now a capture with no frame from the client after 30 s stops and says so.
 
+### The master Deco hung, and the watchdog could not reach it (2026-12-19)
+
+The master stopped answering on the LAN for five and a half hours, and only a power cycle by
+hand brought it back. The first sign was a read timeout; 50 minutes later the host had `No route
+to host` to it, then lost its own DHCP lease (`Network is unreachable`). The watchdog acted on
+time and failed every tick: its one lever is the master's own admin API, and the design
+assumption that the LAN plane survives the fault did not hold. Its P1 queued and went out only
+after the recovery, since the push needs the internet the master carries.
+
+Deco keeps no log across a reboot and shows no uptime, so the cause is unknown. To have
+evidence next time, each clean gatekeeper tick now reads `admin/network?form=performance` on the
+login it already holds and logs the master's CPU and memory share, and pushes a P1 when either
+stays high (`cpu_alert`, `mem_alert`, `load_alert_ticks`): 75% for either, on two readings in a
+row, i.e. high for 5 min. A 90-s sample after the recovery read 4-8% CPU and a flat 29% memory.
+Retune once the log shows a baseline over days. A failed
+read is logged only, so it never stops the gating. A master too sick to answer the client list
+leaves no load line: only the readings before the failure remain.
+
+Side effect: eWeLink plugs drop their relay for a moment when the Wi-Fi comes back, so desktops
+on them lost power about 30 s after the master returned. The plug's power-on state does not
+prevent this.
+
 ## Landmines
 
 - **IoT SSID reachability from the wired host varies.** An earlier measurement found a plug on

@@ -300,6 +300,8 @@ network_check:
 | `max_blocks_per_tick` | `3` | Most blocks in one tick |
 | `max_unknown_share` | `0.25` | Over the cap AND over this share of live wireless clients: block nothing and alert |
 | `state_file` | `iot_gatekeeper_state.json` | Failure count, login pause, alert dedupe, MACs it blocked and MACs unblocked by hand; under `logging_dir` |
+| `cpu_alert` / `mem_alert` | `0.75` / `0.75` | The Deco master's CPU or memory share that counts as high. Each clean tick logs `Deco load: cpu N% mem N%` |
+| `load_alert_ticks` | `2` | High readings in a row before a P1 (two 5-min readings: high for 5 min); a failed reading resets the count, pushed at most once a day |
 
 The Deco login is `uplink_watchdog`'s (`deco_host`, `deco_username`,
 `deco_password`).
