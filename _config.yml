@@ -66,6 +66,7 @@ exclude:
 - GarageCheck/
 - GPXParser/
 - lib/
+- manuals/
 - MergeQueueBar/
 - NetworkCheck/
 - NodeCheck/

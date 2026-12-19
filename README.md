@@ -100,6 +100,7 @@ See `config/default.yaml` for the full structure and `config/local.yaml.example`
 | 🚨 **RingBeams** | Ring Beams motion sensors + Ring Alarm contact/motion sensors, via Node.js sidecar over socket.io (ring-client-api). P1 battery, offline, tamper. | [📖 README](RingBeams/README.md) · [📓 Logbook](RingBeams/Logbook.md) |
 | 📸 **RingSecurity** | Ring cameras + doorbells daily health check via REST — P1 low-battery and offline. | [📖 README](RingSecurity/README.md) · [📓 Logbook](RingSecurity/Logbook.md) |
 | 🖼️ **SamsungFrame** | Samsung Frame TV art manager: batch upload with dedup, blur and grain filtering, a photo-info footnote, and slideshow control. | [📖 README](SamsungFrame/README.md) · [📓 Logbook](SamsungFrame/Logbook.md) |
+| 📚 **manuals** | Readable HTML copies of household device manuals, with links to the original PDFs and the makers. | [📖 README](manuals/README.md) |
 | 🖥️ **ScreenShare** | Builds double-click macOS apps, one per configured saved Screen Sharing connection, that open it in full screen and fit it to the screen. | [📖 README](ScreenShare/README.md) · [📓 Logbook](ScreenShare/Logbook.md) |
 | ⚡ **Tesla** | Tesla Powerwall monitoring and intelligent power management automation for home energy optimization. | [📖 README](Tesla/README.md) · [📓 Logbook](Tesla/Logbook.md) |
 | 🎙️ **VoiceNotes** | Wispr Flow-style local push-to-talk voice transcription on macOS. Hold ⌥-right, speak, release — text streams to Markdown via whisper.cpp + Metal. No cloud. | [📖 README](VoiceNotes/README.md) · [📓 Logbook](VoiceNotes/Logbook.md) |
