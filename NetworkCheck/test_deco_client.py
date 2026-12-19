@@ -19,6 +19,7 @@ from NetworkCheck.deco_client import (
     DecoAPIError,
     DecoAuthError,
     DecoClient,
+    DecoLoad,
     DecoSessionLost,
     _aes_decrypt,
     count_wireless_clients,
@@ -72,6 +73,7 @@ class FakeDecoSession:
         self.commands: list[dict[str, Any]] = []
         # The next N authenticated posts answer as an evicted session does.
         self.evict_next = 0
+        self.performance: Any = {"cpu_usage": 0.04, "mem_usage": 0.29}
 
     def _decrypt_body(self, body: str) -> dict[str, Any]:
         assert self.client is not None
@@ -147,6 +149,10 @@ class FakeDecoSession:
             return FakeResponse({"data": self._encrypt({"result": result})})
         if form == "system":
             return FakeResponse({"data": self._encrypt({"error_code": 0})})
+        if form == "performance":
+            return FakeResponse(
+                {"data": self._encrypt({"error_code": 0, "result": self.performance})}
+            )
         raise AssertionError(f"unexpected form={form}")
 
 
@@ -516,3 +522,17 @@ class TestEviction:
         with pytest.raises(DecoSessionLost):
             client.reboot([MASTER_MAC])
         assert [c[1].get("form") for c in session.calls].count("system") == 1
+
+
+def test_load_reads_cpu_and_memory_as_shares() -> None:
+    session = FakeDecoSession()
+    client = make_client(session)
+    assert client.load() == DecoLoad(cpu=0.04, mem=0.29)
+
+
+def test_load_with_an_unexpected_shape_raises() -> None:
+    session = FakeDecoSession()
+    session.performance = {"cpu": "busy"}
+    client = make_client(session)
+    with pytest.raises(DecoAPIError, match="performance"):
+        client.load()

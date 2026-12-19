@@ -10,7 +10,7 @@ import pytest
 
 from lib.config import IotGatekeeperConfig
 from NetworkCheck.conftest import NOW, FakeNotifier
-from NetworkCheck.deco_client import DecoAPIError, DecoAuthError
+from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoLoad
 from NetworkCheck.iot_gatekeeper import (
     AUTH_PAUSE_S,
     MAX_NAME_CHARS,
@@ -46,6 +46,13 @@ class FakeDeco:
         self.block_error: Optional[Exception] = None
         self.block_calls: list[tuple[str, str, str]] = []
         self.unblocked: list[str] = []
+        self.deco_load = DecoLoad(cpu=0.04, mem=0.29)
+        self.load_error: Optional[Exception] = None
+
+    def load(self) -> DecoLoad:
+        if self.load_error:
+            raise self.load_error
+        return self.deco_load
 
     def list_clients(self) -> list[dict[str, Any]]:
         if self.read_error:
@@ -81,6 +88,9 @@ def make(
         max_blocks_per_tick=3,
         max_unknown_share=0.25,
         state_file="state.json",
+        cpu_alert=0.9,
+        mem_alert=0.85,
+        load_alert_ticks=3,
     )
     notifier = FakeNotifier()
     gk = IotGatekeeper(
@@ -424,3 +434,57 @@ def test_a_cli_unblock_is_not_reblocked(tmp_path: Path) -> None:
     gk3, notifier3 = make(tmp_path, deco)
     assert gk3.check_once(NOW + 300) == []
     assert notifier3.sent == []  # the CLI already said it; no app-unblock push
+
+
+def test_each_clean_tick_logs_the_deco_load(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    gk, _ = make(tmp_path, FakeDeco([iot(KNOWN)]))
+    with caplog.at_level(logging.INFO):
+        gk.check_once(NOW)
+    assert "cpu 4%" in caplog.text and "mem 29%" in caplog.text
+
+
+def test_high_memory_alerts_only_after_several_ticks(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN)])
+    deco.deco_load = DecoLoad(cpu=0.1, mem=0.9)
+    gk, notifier = make(tmp_path, deco)
+    for tick in range(2):
+        gk.check_once(NOW + tick * 300)
+    assert notifier.sent == []
+    gk.check_once(NOW + 600)
+    assert len(notifier.sent) == 1
+    assert "mem 90%" in str(notifier.sent[0])
+
+
+def test_high_cpu_alerts_too(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN)])
+    deco.deco_load = DecoLoad(cpu=0.95, mem=0.2)
+    gk, notifier = make(tmp_path, deco)
+    for tick in range(3):
+        gk.check_once(NOW + tick * 300)
+    assert len(notifier.sent) == 1
+
+
+def test_a_normal_reading_resets_the_high_load_count(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(KNOWN)])
+    deco.deco_load = DecoLoad(cpu=0.1, mem=0.9)
+    gk, notifier = make(tmp_path, deco)
+    gk.check_once(NOW)
+    gk.check_once(NOW + 300)
+    deco.deco_load = DecoLoad(cpu=0.1, mem=0.3)
+    gk.check_once(NOW + 600)
+    deco.deco_load = DecoLoad(cpu=0.1, mem=0.9)
+    gk.check_once(NOW + 900)
+    assert notifier.sent == []
+
+
+def test_a_failed_load_read_still_gates_and_never_alerts(tmp_path: Path) -> None:
+    deco = FakeDeco([iot(STRANGER)])
+    deco.load_error = DecoAPIError("timeout")
+    gk, notifier = make(tmp_path, deco)
+    for tick in range(5):
+        gk.check_once(NOW + tick * 300)
+    assert [c[0] for c in deco.block_calls] == [STRANGER]
+    assert gk.state.read_failures == 0
+    assert all("load" not in str(m).lower() for m in notifier.sent)

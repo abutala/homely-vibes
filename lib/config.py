@@ -508,6 +508,11 @@ class IotGatekeeperConfig:
     # than this share of the live wireless clients: a broken allowlist, not intruders.
     max_unknown_share: float
     state_file: str
+    # The Deco master's CPU or memory share at or over its limit for
+    # `load_alert_ticks` ticks in a row pushes a P1 once a day.
+    cpu_alert: float
+    mem_alert: float
+    load_alert_ticks: int
 
 
 @dataclass
