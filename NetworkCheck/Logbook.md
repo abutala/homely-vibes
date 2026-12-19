@@ -492,8 +492,9 @@ after the recovery, since the push needs the internet the master carries.
 Deco keeps no log across a reboot and shows no uptime, so the cause is unknown. To have
 evidence next time, each clean gatekeeper tick now reads `admin/network?form=performance` on the
 login it already holds and logs the master's CPU and memory share, and pushes a P1 when either
-stays high (`cpu_alert`, `mem_alert`, `load_alert_ticks`). The limits are a first guess: the one
-healthy reading was 4% CPU and 29% memory. Tune them once the log shows a baseline. A failed
+stays high (`cpu_alert`, `mem_alert`, `load_alert_ticks`): 75% for either, on two readings in a
+row, i.e. high for 5 min. A 90-s sample after the recovery read 4-8% CPU and a flat 29% memory.
+Retune once the log shows a baseline over days. A failed
 read is logged only, so it never stops the gating. A master too sick to answer the client list
 leaves no load line: only the readings before the failure remain.
 
