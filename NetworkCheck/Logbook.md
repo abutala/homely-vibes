@@ -518,8 +518,8 @@ watchdog had not acted. The Deco's own log could not say more. Measured on an XE
 
 - **A read can come back cut short with no error.** One in about fourteen held only the first 2,309
   lines and missed the newest 7 minutes; the page count looked normal. Cause unknown. So the job checks
-  that the last line is under a minute old, reads again up to twice, and warns if it stays cut. It
-  compares with the host clock, so the host and the Deco must share a time zone. Just after a restart
+  that the last line is under a minute old, reads again up to twice (none after 20 s, as the read holds
+  the admin lock), and warns if it stays cut. It compares with the host clock, so the host and the Deco must share a time zone. Just after a restart
   the Deco's clock can be wrong, which gives the same warning on a good copy.
 
 **The restart signal is the IGMP querier.** The master sends a general query to `224.0.0.1` every

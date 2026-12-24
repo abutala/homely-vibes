@@ -12,13 +12,15 @@ import gzip
 import logging
 import time
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from lib.secure_io import write_secret_atomic
 
 DAY_S = 86400
 SUFFIX = ".log.gz"
 READ_ATTEMPTS = 3
+# No new read after this long: the read holds the Deco admin lock, which others wait for.
+READ_BUDGET_S = 20
 # The router logs several lines a second, so the last one is seconds old.
 MAX_LAST_LINE_AGE_S = 60
 STAMP_CHARS = 24  # "Thu Jan  1 09:49:01 2026"
@@ -31,14 +33,19 @@ class LogReader(Protocol):
 
 
 def save_deco_log(
-    deco: LogReader, folder: Path, keep_days: int, now: float, logger: logging.Logger
+    deco: LogReader,
+    folder: Path,
+    keep_days: int,
+    now: float,
+    logger: logging.Logger,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Write one copy, then delete copies older than `keep_days` (0 turns this off).
     A failure is logged only: it must never stop the gating."""
     if keep_days <= 0:
         return
     try:
-        lines = _read_whole(deco, now, logger)
+        lines = _read_whole(deco, now, logger, clock)
         if not lines:
             logger.warning("Deco log is empty; nothing saved")
             return
@@ -51,14 +58,19 @@ def save_deco_log(
         logger.error("Deco log save failed: %s", err)
 
 
-def _read_whole(deco: LogReader, now: float, logger: logging.Logger) -> list[str]:
+def _read_whole(
+    deco: LogReader, now: float, logger: logging.Logger, clock: Callable[[], float]
+) -> list[str]:
     """The first log that ends near `now`; failing that, the longest one read."""
     longest: list[str] = []
+    deadline = clock() + READ_BUDGET_S
     for _ in range(READ_ATTEMPTS):
         lines = deco.read_log()
         if lines and _ends_near(lines[-1], now):
             return lines
         longest = max(longest, lines, key=len)
+        if clock() >= deadline:
+            break
     if longest:
         logger.warning("Deco log may be cut short: its last line is not recent")
     return longest

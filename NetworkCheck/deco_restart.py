@@ -56,9 +56,12 @@ def parse_query_times(text: str, router_ip: str) -> list[float]:
     return [float(line.split()[0]) for line in text.splitlines() if wanted <= set(line.split())]
 
 
-def journal_query_times(router_ip: str) -> QueryTimes:
+def journal_query_times(router_ip: str, journalctl: str = "journalctl") -> QueryTimes:
     def read(since: float) -> list[float]:
-        command = ["journalctl", "-k", "--no-pager", "-o", "short-unix", "--since", f"@{since:.0f}"]
+        # Not `-k`: that reads the current boot only, and would hide a restart
+        # from just before the host rebooted.
+        command = [journalctl, "_TRANSPORT=kernel", "--no-pager", "-o", "short-unix"]
+        command += ["--since", f"@{since:.0f}"]
         result = subprocess.run(
             command, capture_output=True, text=True, check=True, timeout=JOURNAL_TIMEOUT_S
         )

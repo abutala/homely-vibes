@@ -559,3 +559,9 @@ def test_a_malformed_or_cut_log_raises(log: dict[str, Any]) -> None:
     session.log = log
     with pytest.raises(DecoAPIError, match="feedback_log"):
         make_client(session).read_log()
+
+
+def test_a_log_read_that_times_out_is_not_retried() -> None:
+    session = FlakyDecoSession("feedback_log", 1, requests.Timeout("slow"))
+    with pytest.raises(DecoAPIError, match="1 attempt"):
+        make_client(session).read_log()

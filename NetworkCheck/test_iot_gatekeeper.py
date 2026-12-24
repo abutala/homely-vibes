@@ -3,12 +3,13 @@ Protocol stands in for the router; no patching."""
 
 import base64
 import logging
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
 
-from lib.config import IotGatekeeperConfig
+from lib.config import DecoLogConfig, IotGatekeeperConfig
 from NetworkCheck.conftest import NOW, FakeNotifier
 from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoLoad
 from NetworkCheck.iot_gatekeeper import (
@@ -16,7 +17,10 @@ from NetworkCheck.iot_gatekeeper import (
     MAX_NAME_CHARS,
     NOTICE_INTERVAL_S,
     READ_FAILURES_BEFORE_ALERT,
+    GatekeeperState,
     IotGatekeeper,
+    _check_restart,
+    _save_log,
     decode_name,
     push_label,
 )
@@ -501,3 +505,49 @@ def test_a_failed_load_read_resets_the_high_load_count(tmp_path: Path) -> None:
     deco.load_error = None
     gk.check_once(NOW + 900)
     assert notifier.sent == []
+
+
+DECO_LOG = DecoLogConfig(folder="deco", keep_days=14, restart_alert=True, state_file="r.json")
+
+
+class OneLineLog:
+    def read_log(self) -> list[str]:
+        return [time.strftime("%a %b %d %H:%M:%S %Y daemon: hello")]
+
+
+@pytest.mark.parametrize(
+    ("state", "dry_run", "copies"),
+    [
+        (GatekeeperState(), False, 1),
+        (GatekeeperState(), True, 0),
+        (GatekeeperState(read_failures=1), False, 0),
+        (GatekeeperState(auth_paused_until=NOW), False, 0),
+    ],
+    ids=["clean", "dry run", "failed read", "login paused"],
+)
+def test_the_deco_log_is_saved_only_after_a_clean_live_read(
+    tmp_path: Path, state: GatekeeperState, dry_run: bool, copies: int
+) -> None:
+    logger = logging.getLogger("test")
+    _save_log(OneLineLog(), state, DECO_LOG, str(tmp_path), logger, dry_run)
+    assert len(list((tmp_path / "deco").glob("*.log.gz"))) == copies
+
+
+@pytest.mark.parametrize(("enabled", "pushes"), [(True, 1), (False, 0)])
+def test_the_restart_alert_follows_its_switch(tmp_path: Path, enabled: bool, pushes: int) -> None:
+    cfg = DecoLogConfig(folder="deco", keep_days=14, restart_alert=enabled, state_file="r.json")
+    start = time.time() - 300
+    burst = [start, start + 10, start + 20]
+    notifier = FakeNotifier()
+    _check_restart(cfg, str(tmp_path), lambda _: burst, notifier, logging.getLogger("test"))
+    assert len(notifier.sent) == pushes
+
+
+def test_a_broken_kernel_log_read_never_stops_the_tick(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(_since: float) -> list[float]:
+        raise FileNotFoundError("journalctl")
+
+    _check_restart(DECO_LOG, str(tmp_path), broken, FakeNotifier(), logging.getLogger("test"))
+    assert "restart check failed" in caplog.text

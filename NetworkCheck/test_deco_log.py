@@ -112,6 +112,14 @@ def test_a_log_that_stays_cut_is_saved_with_a_warning(
     assert "may be cut short" in caplog.text
 
 
+def test_a_slow_cut_read_is_not_repeated(tmp_path: Path) -> None:
+    ticks = iter([0.0, 21.0])
+    reader = FakeLogReader(CUT)
+    save_deco_log(reader, tmp_path, 14, NOW, LOGGER, clock=lambda: next(ticks))
+    assert reader.reads == 1
+    assert content(tmp_path) == CUT
+
+
 def test_the_longest_cut_copy_is_the_one_kept(tmp_path: Path) -> None:
     save_deco_log(FakeLogReader(CUT, CUT[:1], []), tmp_path, 14, NOW, LOGGER)
     assert content(tmp_path) == CUT

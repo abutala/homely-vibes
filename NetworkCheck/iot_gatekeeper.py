@@ -37,14 +37,14 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
 from urllib.parse import urlsplit
 
-from lib.config import IotGatekeeperConfig, get_config
+from lib.config import DecoLogConfig, IotGatekeeperConfig, get_config
 from lib.file_lock import LockTimeoutError
 from lib.logger import get_logger
 from lib.notifications import Notifier
 from NetworkCheck.common import deco_admin_lock, log_invocation, network_notifier
 from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient, DecoLoad
-from NetworkCheck.deco_log import save_deco_log
-from NetworkCheck.deco_restart import RestartWatch, journal_query_times
+from NetworkCheck.deco_log import LogReader, save_deco_log
+from NetworkCheck.deco_restart import QueryTimes, RestartWatch, journal_query_times
 from NetworkCheck.deco_names import NameControl, canonical_names, sync_names
 from NetworkCheck.isolation_check import IsolationCheck
 from NetworkCheck.new_devices import NewDeviceTracker
@@ -299,8 +299,8 @@ class IotGatekeeper:
 
     def _check_load(self, now: float, dry_run: bool) -> None:
         """Log the Deco master's load on the same login; push once it stays high.
-        Our own syslog is the only record: the Deco's is lost on each reboot. A
-        failed read is logged only: it must never stop the gating."""
+        Our own log is the only record: the Deco's shows no load. A failed
+        read is logged only: it must never stop the gating."""
         try:
             load = self.deco.load()
         except Exception as err:
@@ -463,11 +463,18 @@ def _run(args: argparse.Namespace, logger: logging.Logger) -> Optional[IotGateke
     else:
         done = gatekeeper.check_once(dry_run=args.dry_run)
         print(f"{'would block' if args.dry_run else 'blocked'}={len(done)}")
-        labels = get_config().network_check.deco_names
-        _sync_labels(deco, gatekeeper.state, labels, logger, args.dry_run)
+        cfg = get_config()
+        network = cfg.network_check
+        _sync_labels(deco, gatekeeper.state, network.deco_names, logger, args.dry_run)
+        _save_log(
+            deco,
+            gatekeeper.state,
+            network.deco_log,
+            cfg.paths.logging_dir,
+            logger,
+            args.dry_run,
+        )
         if not args.dry_run:
-            if _read_cleanly(gatekeeper.state):
-                _save_log(deco, logger)
             return gatekeeper
     return None
 
@@ -478,27 +485,34 @@ def _read_cleanly(state: GatekeeperState) -> bool:
     return state.auth_paused_until is None and not state.read_failures
 
 
-def _save_log(deco: DecoClient, logger: logging.Logger) -> None:
-    cfg = get_config()
-    log = cfg.network_check.deco_log
-    folder = Path(cfg.paths.logging_dir) / log.folder
-    save_deco_log(deco, folder, log.keep_days, time.time(), logger)
+def _save_log(
+    deco: LogReader,
+    state: GatekeeperState,
+    cfg: DecoLogConfig,
+    logging_dir: str,
+    logger: logging.Logger,
+    dry_run: bool,
+) -> None:
+    """Save the Deco's own log on the same login, last, so it never delays a block."""
+    if dry_run or not _read_cleanly(state):
+        return
+    save_deco_log(deco, Path(logging_dir) / cfg.folder, cfg.keep_days, time.time(), logger)
 
 
-def _check_restart(logger: logging.Logger) -> None:
-    """Push when the Deco restarted. Runs even after a failed Deco read, since a
-    restart is what fails one. Any failure is logged only."""
-    cfg = get_config()
-    network = cfg.network_check
-    if not network.deco_log.restart_alert:
+def _check_restart(
+    cfg: DecoLogConfig,
+    logging_dir: str,
+    query_times: QueryTimes,
+    notifier: Notifier,
+    logger: logging.Logger,
+) -> None:
+    """Push when the Deco restarted. Takes no gatekeeper state: it must run after a
+    failed Deco read too, since a restart is what fails one. Any failure is logged only."""
+    if not cfg.restart_alert:
         return
     try:
-        RestartWatch(
-            os.path.join(cfg.paths.logging_dir, network.deco_log.state_file),
-            journal_query_times(urlsplit(network.uplink_watchdog.deco_host).hostname or ""),
-            network_notifier(),
-            logger,
-        ).check(time.time())
+        state_file = os.path.join(logging_dir, cfg.state_file)
+        RestartWatch(state_file, query_times, notifier, logger).check(time.time())
     except Exception as err:
         logger.error("Deco restart check failed: %s", err)
 
@@ -600,7 +614,16 @@ def main() -> None:
             raise SystemExit(f"{args.command}: the Deco admin session is busy; try again") from None
         return
     if gatekeeper is not None:
-        _check_restart(logger)
+        cfg = get_config()
+        network = cfg.network_check
+        router_ip = urlsplit(network.uplink_watchdog.deco_host).hostname or ""
+        _check_restart(
+            network.deco_log,
+            cfg.paths.logging_dir,
+            journal_query_times(router_ip),
+            network_notifier(),
+            logger,
+        )
         _track_new_devices(gatekeeper, logger)
         _check_isolation(gatekeeper, logger)
 
