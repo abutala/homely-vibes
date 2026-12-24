@@ -144,6 +144,11 @@ network_check:
     ledger_file: "new_devices.jsonl"
     presence_file: "client_presence.jsonl"  # online/offline events per MAC
     watch_macs: []         # set in local.yaml; alert on every join
+  deco_log:                # rides on the gatekeeper tick, so it needs iot_gatekeeper enabled
+    folder: "deco"         # under logging_dir; the copies hold device names and MACs
+    keep_days: 14          # ~9 MB a day; 0 turns the save off
+    restart_alert: false   # push when the Deco restarts; needs a Linux host with ufw logging
+    state_file: "deco_restart_state.json"
 
 # === Browser Alert ===
 browser_alert:

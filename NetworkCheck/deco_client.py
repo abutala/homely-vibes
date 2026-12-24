@@ -60,6 +60,10 @@ _PKCS1_HEADER_BYTES = 11
 READ_OPERATIONS = frozenset({"read", "get", "list"})
 _SESSION_TOKEN = re.compile(r"stok=[0-9a-zA-Z]+")
 
+# The router's whole log is ~7,000 lines; one page this size holds it.
+_LOG_PAGE_LINES = 100_000
+_LOG_LEVEL_ALL = 8
+
 _DEFAULT_TIMEOUT = 15
 _POST_ATTEMPTS = 3
 _RETRY_BACKOFF_S = 1.0
@@ -251,6 +255,26 @@ class DecoClient:
             return DecoLoad(cpu=float(result["cpu_usage"]), mem=float(result["mem_usage"]))
         except (KeyError, TypeError, ValueError) as err:
             raise DecoAPIError(f"Unexpected performance response: {data}") from err
+
+    def read_log(self) -> list[str]:
+        """The master's system log, oldest line first.
+
+        ``build`` is what the web UI sends when its log page opens: it assembles
+        the view that ``read`` returns, and changes no setting.
+        """
+        path, form = "admin/log_export", "feedback_log"
+        self._read(path, form, {"operation": "build", "params": {"level": _LOG_LEVEL_ALL}})
+        data = self._read(
+            path, form, {"operation": "read", "params": {"index": 0, "limit": _LOG_PAGE_LINES}}
+        )
+        try:
+            pages = int(data["result"]["totalNum"])
+            lines = [str(row["content"]) for row in data["result"]["logList"]]
+        except (KeyError, TypeError, ValueError) as err:
+            raise DecoAPIError(f"Unexpected {form} response") from err
+        if pages > 1:
+            raise DecoAPIError(f"Deco {form} did not fit in one page ({pages} pages)")
+        return lines
 
     def list_clients(self) -> list[dict[str, Any]]:
         """Return every client the mesh currently sees, wired and wireless."""

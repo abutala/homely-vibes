@@ -19,6 +19,8 @@ Layout:
     deco_names.py        -- client labels from config, re-applied each tick
     new_devices.py       -- ledger of first joins on every SSID, from the same read
     isolation_check.py   -- isolated_macs against what the host can reach, same read
+    deco_log.py          -- a copy of the Deco's own log each tick, on the same login
+    deco_restart.py      -- a push when the Deco restarts, from the host's kernel log
     deco_client.py       -- the Deco local admin API (blocklist verbs)
     common.py            -- notifier, invocation banner, shared Deco admin lock
 
@@ -31,7 +33,9 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
+from urllib.parse import urlsplit
 
 from lib.config import IotGatekeeperConfig, get_config
 from lib.file_lock import LockTimeoutError
@@ -39,6 +43,8 @@ from lib.logger import get_logger
 from lib.notifications import Notifier
 from NetworkCheck.common import deco_admin_lock, log_invocation, network_notifier
 from NetworkCheck.deco_client import DecoAPIError, DecoAuthError, DecoClient, DecoLoad
+from NetworkCheck.deco_log import save_deco_log
+from NetworkCheck.deco_restart import RestartWatch, journal_query_times
 from NetworkCheck.deco_names import NameControl, canonical_names, sync_names
 from NetworkCheck.isolation_check import IsolationCheck
 from NetworkCheck.new_devices import NewDeviceTracker
@@ -460,8 +466,41 @@ def _run(args: argparse.Namespace, logger: logging.Logger) -> Optional[IotGateke
         labels = get_config().network_check.deco_names
         _sync_labels(deco, gatekeeper.state, labels, logger, args.dry_run)
         if not args.dry_run:
+            if _read_cleanly(gatekeeper.state):
+                _save_log(deco, logger)
             return gatekeeper
     return None
+
+
+def _read_cleanly(state: GatekeeperState) -> bool:
+    """Whether this tick's Deco read worked. While the login is paused or reads
+    fail, another login would add to the failed attempts and hold the lock longer."""
+    return state.auth_paused_until is None and not state.read_failures
+
+
+def _save_log(deco: DecoClient, logger: logging.Logger) -> None:
+    cfg = get_config()
+    log = cfg.network_check.deco_log
+    folder = Path(cfg.paths.logging_dir) / log.folder
+    save_deco_log(deco, folder, log.keep_days, time.time(), logger)
+
+
+def _check_restart(logger: logging.Logger) -> None:
+    """Push when the Deco restarted. Runs even after a failed Deco read, since a
+    restart is what fails one. Any failure is logged only."""
+    cfg = get_config()
+    network = cfg.network_check
+    if not network.deco_log.restart_alert:
+        return
+    try:
+        RestartWatch(
+            os.path.join(cfg.paths.logging_dir, network.deco_log.state_file),
+            journal_query_times(urlsplit(network.uplink_watchdog.deco_host).hostname or ""),
+            network_notifier(),
+            logger,
+        ).check(time.time())
+    except Exception as err:
+        logger.error("Deco restart check failed: %s", err)
 
 
 def _track_new_devices(gatekeeper: IotGatekeeper, logger: logging.Logger) -> None:
@@ -523,11 +562,9 @@ def _sync_labels(
     dry_run: bool,
 ) -> None:
     """Re-apply `deco_names` on the same login, so a device that was offline gets
-    its label on the first tick after it reconnects. Only after a clean read:
-    while the login is paused or reads fail, another login would add to the
-    failed attempts and hold the admin lock longer. Labels are cosmetic: a
+    its label on the first tick after it reconnects. Labels are cosmetic: a
     failure is logged and retried next tick, never alerted."""
-    if state.auth_paused_until is not None or state.read_failures:
+    if not _read_cleanly(state):
         return
     try:
         wanted = canonical_names(labels)
@@ -563,6 +600,7 @@ def main() -> None:
             raise SystemExit(f"{args.command}: the Deco admin session is busy; try again") from None
         return
     if gatekeeper is not None:
+        _check_restart(logger)
         _track_new_devices(gatekeeper, logger)
         _check_isolation(gatekeeper, logger)
 

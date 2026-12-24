@@ -489,7 +489,8 @@ time and failed every tick: its one lever is the master's own admin API, and the
 assumption that the LAN plane survives the fault did not hold. Its P1 queued and went out only
 after the recovery, since the push needs the internet the master carries.
 
-Deco keeps no log across a reboot and shows no uptime, so the cause is unknown. To have
+Deco keeps no log across a reboot and shows no uptime, so the cause is unknown (its log is now
+saved off the router: next section). To have
 evidence next time, each clean gatekeeper tick now reads `admin/network?form=performance` on the
 login it already holds and logs the master's CPU and memory share, and pushes a P1 when either
 stays high (`cpu_alert`, `mem_alert`, `load_alert_ticks`): 75% for either, on two readings in a
@@ -501,6 +502,34 @@ leaves no load line: only the readings before the failure remain.
 Side effect: eWeLink plugs drop their relay for a moment when the Wi-Fi comes back, so desktops
 on them lost power about 30 s after the master returned. The plug's power-on state does not
 prevent this.
+
+### The Deco restarted by itself, and its log held only ten minutes (2026-12-24)
+
+Load was normal five minutes before (6% CPU, 30% memory), the firmware had not changed, and the
+watchdog had not acted. The Deco's own log could not say more. Measured on an XE75 Pro, firmware 1.5.1:
+
+- **The log is a ring of ~7,000 lines, about ten minutes**, mostly Wi-Fi steering. It has no kernel
+  lines and no uptime. Hence a copy each 5-min tick: two copies overlap, but a burst of messages can
+  still leave a gap, and the last minutes before a crash can be lost.
+- **`admin/log_export?form=feedback_log` answers `read` with `error_code` 1 until a `build`.** The web
+  UI sends `build` when its log page opens. It changes no setting.
+- **`limit` is not capped at the UI's 100.** One request for the whole log took 1.5 s; 100 lines at a
+  time took 70 requests. Login, build and read together took about 4 s.
+
+- **A read can come back cut short with no error.** One in about fourteen held only the first 2,309
+  lines and missed the newest 7 minutes; the page count looked normal. Cause unknown. So the job checks
+  that the last line is under a minute old, reads again up to twice, and warns if it stays cut. It
+  compares with the host clock, so the host and the Deco must share a time zone. Just after a restart
+  the Deco's clock can be wrong, which gives the same warning on a good copy.
+
+**The restart signal is the IGMP querier.** The master sends a general query to `224.0.0.1` every
+125 s, and at start a burst of three to five, at most 31 s apart. `ufw` on the host logs each one. In 17
+days of kernel log (11,536 queries) every gap under 100 s belonged to one of 8 bursts. All the restarts
+known from other evidence are among them. Two gaps under 60 s in a row is the rule.
+
+It cannot tell a restart from a reload of the Deco's network: three of the 8 bursts came 112 to 130 s
+after the last query, so nothing shows an outage. So the push gives the silence before the burst; the restarts known from other evidence
+showed 148 s or more. If `ufw` logging goes off, the job logs that it cannot see the Deco.
 
 ## Landmines
 
