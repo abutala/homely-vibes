@@ -60,6 +60,10 @@ _PKCS1_HEADER_BYTES = 11
 READ_OPERATIONS = frozenset({"read", "get", "list"})
 _SESSION_TOKEN = re.compile(r"stok=[0-9a-zA-Z]+")
 
+# The router's whole log is ~7,000 lines; one page this size holds it.
+_LOG_PAGE_LINES = 100_000
+_LOG_LEVEL_ALL = 8
+
 _DEFAULT_TIMEOUT = 15
 _POST_ATTEMPTS = 3
 _RETRY_BACKOFF_S = 1.0
@@ -252,6 +256,27 @@ class DecoClient:
         except (KeyError, TypeError, ValueError) as err:
             raise DecoAPIError(f"Unexpected performance response: {data}") from err
 
+    def read_log(self) -> list[str]:
+        """The master's system log, oldest line first.
+
+        ``build`` is what the web UI sends when its log page opens: it assembles
+        the view that ``read`` returns, and changes no setting. No transport
+        retry: the log is optional, and a retry holds the admin lock longer.
+        """
+        path, form = "admin/log_export", "feedback_log"
+        build = {"operation": "build", "params": {"level": _LOG_LEVEL_ALL}}
+        self._read(path, form, build, retry=False)
+        read = {"operation": "read", "params": {"index": 0, "limit": _LOG_PAGE_LINES}}
+        data = self._read(path, form, read, retry=False)
+        try:
+            pages = int(data["result"]["totalNum"])
+            lines = [str(row["content"]) for row in data["result"]["logList"]]
+        except (KeyError, TypeError, ValueError) as err:
+            raise DecoAPIError(f"Unexpected {form} response") from err
+        if pages > 1:
+            raise DecoAPIError(f"Deco {form} did not fit in one page ({pages} pages)")
+        return lines
+
     def list_clients(self) -> list[dict[str, Any]]:
         """Return every client the mesh currently sees, wired and wireless."""
         data = self._read(
@@ -345,7 +370,9 @@ class DecoClient:
         )
         logger.info("Deco reboot issued for %s", ", ".join(macs))
 
-    def _read(self, path: str, form: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _read(
+        self, path: str, form: str, payload: dict[str, Any], *, retry: bool = True
+    ) -> dict[str, Any]:
         """An authenticated read. Logs in again once if another login evicted us.
 
         Reads are safe to repeat, so a lost session costs one extra handshake
@@ -353,12 +380,13 @@ class DecoClient:
         as zero clients and start the outage clock.
         """
         self.login_if_needed()
+        params = {"form": form}
         try:
-            data = self._post_encrypted(self._admin_path(path), {"form": form}, payload)
+            data = self._post_encrypted(self._admin_path(path), params, payload, retry=retry)
         except DecoSessionLost:
             logger.warning("Deco %s: session evicted by another login; logging in again", form)
             self.login()
-            data = self._post_encrypted(self._admin_path(path), {"form": form}, payload)
+            data = self._post_encrypted(self._admin_path(path), params, payload, retry=retry)
         self._raise_for_error(data, form)
         return data
 
@@ -405,9 +433,9 @@ class DecoClient:
         return self._post(path, params, json.dumps({"operation": "read"}))
 
     def _post_encrypted(
-        self, path: str, params: dict[str, str], payload: dict[str, Any]
+        self, path: str, params: dict[str, str], payload: dict[str, Any], *, retry: bool = True
     ) -> dict[str, Any]:
-        response = self._post(path, params, self._encode_payload(payload))
+        response = self._post(path, params, self._encode_payload(payload), retry=retry)
         return self._decrypt_data(response, _form(params))
 
     def _decrypt_data(self, response: dict[str, Any], form: str) -> dict[str, Any]:

@@ -445,6 +445,30 @@ The host forwards the device's traffic, so the device stays connected, but that 
 through the host for that time. The capture holds only that device's packets. On Debian,
 tcpdump writes it as the `tcpdump` user, so delete it with `sudo rm` when done.
 
+### Deco log copies and restart alert (`deco_log.py`, `deco_restart.py`)
+
+The Deco keeps about ten minutes of its own log and loses it on a restart. So each gatekeeper tick
+that read the Deco cleanly also saves the whole log, on the same login, to
+`{logging_dir}/deco/<local time>.log.gz` (`0600`). The copies hold device names and MACs. Read the
+ones around a restart with:
+
+```bash
+zcat ~/logs/deco/20260101T02*.log.gz | sort -u | less
+```
+
+With `restart_alert` on, a tick also pushes a P0 once when the Deco restarted, with the time and how
+long it was silent before. It reads the host's kernel log, not the Deco, so it also works after a failed
+Deco read. A reload of the Deco's network can look the same: [Logbook.md](Logbook.md).
+
+| Key (`network_check.deco_log`) | Default | Meaning |
+|---|---|---|
+| `folder` | `deco` | Where the copies go, under `logging_dir` |
+| `keep_days` | `14` | Days to keep a copy (~9 MB a day); `0` turns the save off |
+| `restart_alert` | `false` | Needs a Linux host with `ufw` logging on, and a user who may read the kernel log |
+| `state_file` | `deco_restart_state.json` | The last restart pushed; under `logging_dir` |
+
+Both need `iot_gatekeeper.enabled` and never run in a dry run. A failure is logged, never alerted.
+
 ### New-device ledger (`new_devices.py`)
 
 Records every device that first joins main, guest or IoT, from the gatekeeper's own client

@@ -531,6 +531,18 @@ class NewDevicesConfig:
 
 
 @dataclass
+class DecoLogConfig:
+    """Copies of the Deco's own log, and the restart alert; both ride on the gatekeeper tick."""
+
+    folder: str
+    # Days to keep each copy; 0 turns the save off.
+    keep_days: int
+    # Needs a Linux host whose firewall logs blocked IGMP queries (ufw does).
+    restart_alert: bool
+    state_file: str
+
+
+@dataclass
 class NetworkCheckConfig:
     """Network bandwidth monitoring configuration"""
 
@@ -539,6 +551,7 @@ class NetworkCheckConfig:
     uplink_watchdog: UplinkWatchdogConfig
     iot_gatekeeper: IotGatekeeperConfig
     new_devices: NewDevicesConfig
+    deco_log: DecoLogConfig
     # Deco client labels, MAC -> label; household data, so set only in local.yaml.
     deco_names: dict[str, str] = field(default_factory=dict)
     # Copy of the Deco app's client-isolation list, which the local API cannot read.

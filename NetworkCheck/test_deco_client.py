@@ -74,6 +74,8 @@ class FakeDecoSession:
         # The next N authenticated posts answer as an evicted session does.
         self.evict_next = 0
         self.performance: Any = {"cpu_usage": 0.04, "mem_usage": 0.29}
+        self.log: Any = {"totalNum": 1, "logList": [{"content": "one"}, {"content": "two"}]}
+        self.log_operations: list[str] = []
 
     def _decrypt_body(self, body: str) -> dict[str, Any]:
         assert self.client is not None
@@ -153,6 +155,11 @@ class FakeDecoSession:
             return FakeResponse(
                 {"data": self._encrypt({"error_code": 0, "result": self.performance})}
             )
+        if form == "feedback_log":
+            operation = self._decrypt_body(data or "")["operation"]
+            self.log_operations.append(operation)
+            reply = {} if operation == "build" else {"result": self.log}
+            return FakeResponse({"data": self._encrypt({"error_code": 0, **reply})})
         raise AssertionError(f"unexpected form={form}")
 
 
@@ -536,3 +543,25 @@ def test_load_with_an_unexpected_shape_raises() -> None:
     client = make_client(session)
     with pytest.raises(DecoAPIError, match="performance"):
         client.load()
+
+
+def test_read_log_builds_the_view_then_returns_every_line() -> None:
+    session = FakeDecoSession()
+    assert make_client(session).read_log() == ["one", "two"]
+    assert session.log_operations == ["build", "read"]
+
+
+@pytest.mark.parametrize(
+    "log", [{"rows": []}, {"totalNum": 2, "logList": [{"content": "one"}]}], ids=["shape", "cut"]
+)
+def test_a_malformed_or_cut_log_raises(log: dict[str, Any]) -> None:
+    session = FakeDecoSession()
+    session.log = log
+    with pytest.raises(DecoAPIError, match="feedback_log"):
+        make_client(session).read_log()
+
+
+def test_a_log_read_that_times_out_is_not_retried() -> None:
+    session = FlakyDecoSession("feedback_log", 1, requests.Timeout("slow"))
+    with pytest.raises(DecoAPIError, match="1 attempt"):
+        make_client(session).read_log()
