@@ -72,6 +72,7 @@ exclude:
 - NodeCheck/
 - NoShorts/
 - PersonalCalSync/
+- PhotoMesh/
 - RachioFlume/
 - Rheem/
 - RingBeams/
