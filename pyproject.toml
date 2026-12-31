@@ -134,6 +134,10 @@ DEP001 = [
     "rumps",
     "pynput",
     "PyObjCTools",  # transitive via rumps, only present with --extra voice
+    # PyObjC Apple framework bindings — macOS only (PhotoMesh scripts), not installable on CI
+    "Foundation",
+    "Vision",
+    "Photos",
     "yalexs_ble",  # AugustUnlock/scripts/gen_ble_vectors.py, a uv inline-script dependency
     "aiy",
     "google",
@@ -178,7 +182,7 @@ DEP002 = [
     "websocket",
     "websocket-client",
 ]
-DEP003 = ["google", "streamlit", "BimpopAI", "PyObjCTools"]  # PyObjCTools comes via rumps → pyobjc
+DEP003 = ["google", "streamlit", "BimpopAI", "PyObjCTools", "Foundation"]  # PyObjCTools/Foundation come via rumps → pyobjc
 
 [tool.codespell]
 # doubleclick.net is a real ad domain (NoShorts docs) — not a typo.
