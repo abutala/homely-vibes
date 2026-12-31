@@ -14,6 +14,7 @@ readme = "README.md"
 requires-python = ">=3.13,<4.0"
 dependencies = [
     "requests>=2.33.0",
+    "google-auth-oauthlib>=1.2.0",
     "openai>=1.0.0",
     "pandas>=2.2.0",
     "numpy>=1.24.0",
@@ -133,6 +134,10 @@ DEP001 = [
     "rumps",
     "pynput",
     "PyObjCTools",  # transitive via rumps, only present with --extra voice
+    # PyObjC Apple framework bindings — macOS only (PhotoMesh scripts), not installable on CI
+    "Foundation",
+    "Vision",
+    "Photos",
     "yalexs_ble",  # AugustUnlock/scripts/gen_ble_vectors.py, a uv inline-script dependency
     "aiy",
     "google",
@@ -177,7 +182,7 @@ DEP002 = [
     "websocket",
     "websocket-client",
 ]
-DEP003 = ["google", "streamlit", "BimpopAI", "PyObjCTools"]  # PyObjCTools comes via rumps → pyobjc
+DEP003 = ["google", "streamlit", "BimpopAI", "PyObjCTools", "Foundation"]  # PyObjCTools/Foundation come via rumps → pyobjc
 
 [tool.codespell]
 # doubleclick.net is a real ad domain (NoShorts docs) — not a typo.
@@ -259,6 +264,15 @@ module = [
     "streamlit.*",
     "pillow_heif.*",
     "tqdm.*",
+]
+ignore_missing_imports = true
+
+# PyObjC bindings for Apple frameworks (macOS only, no stubs, unavailable on CI)
+[[tool.mypy.overrides]]
+module = [
+    "Foundation.*",
+    "Vision.*",
+    "Photos.*",
 ]
 ignore_missing_imports = true
 
