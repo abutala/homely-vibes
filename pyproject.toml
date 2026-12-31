@@ -263,6 +263,15 @@ module = [
 ]
 ignore_missing_imports = true
 
+# PyObjC bindings for Apple frameworks (macOS only, no stubs, unavailable on CI)
+[[tool.mypy.overrides]]
+module = [
+    "Foundation.*",
+    "Vision.*",
+    "Photos.*",
+]
+ignore_missing_imports = true
+
 # Less strict checking for remaining legacy modules
 [[tool.mypy.overrides]]
 module = [

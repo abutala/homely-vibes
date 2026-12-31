@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from google_photos_album import PickerApi, parse_duration
+from PhotoMesh.google_photos_album import PickerApi, parse_duration
 
 
 class FakeResponse:
