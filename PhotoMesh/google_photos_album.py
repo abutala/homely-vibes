@@ -3,7 +3,7 @@
 
 In Google Cloud, enable the Google Photos Picker API and create a Desktop OAuth
 client ID. Then run:
-    python scripts/google_photos_album.py --client-secrets ~/Downloads/client_secret.json
+    python -m PhotoMesh.google_photos_album --client-secrets ~/Downloads/client_secret.json
 
 The Picker API requires you to select the album's items in Google Photos; it
 does not support looking up an existing album by name or URL. It allows up to
